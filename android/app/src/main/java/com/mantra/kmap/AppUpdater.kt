@@ -93,8 +93,7 @@ object AppUpdater {
         newer.longValue = l.v
         val apk = File(File(a.cacheDir, "update").apply { mkdirs() }, "v${l.v}.apk")
         if (!(apk.exists() && apk.length() == l.size)) {
-            val mb = "%.0f MB".format(l.size / 1e6)
-            val ok = download(l.url, apk, l.size) { pct -> progress.value = "V${l.v} · $pct % of $mb" }
+            val ok = download(l.url, apk, l.size) { pct -> progress.value = "V${l.v} · $pct %" }
             if (!ok) { say(a, "The download of V${l.v} stopped. Tap the version to try again."); return }
         }
         a.runOnUiThread { if (!a.isFinishing) install(a, apk) }

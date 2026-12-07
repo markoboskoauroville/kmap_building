@@ -30,9 +30,25 @@ class Store(context: Context) {
         get() = p.getStringSet("hiddenWalks", null) ?: emptySet()
         set(v) = p.edit().putStringSet("hiddenWalks", HashSet(v)).apply()
 
-    var follow: Boolean
+    var lockOnRecord: Boolean
         get() = p.getBoolean("follow", true)
         set(v) = p.edit().putBoolean("follow", v).apply()
+
+    var locked: Boolean
+        get() = p.getBoolean("locked", false)
+        set(v) = p.edit().putBoolean("locked", v).apply()
+
+    var headingUp: Boolean
+        get() = p.getBoolean("headingUp", false)
+        set(v) = p.edit().putBoolean("headingUp", v).apply()
+
+    var screenOnLocked: Boolean
+        get() = p.getBoolean("screenOnLocked", false)
+        set(v) = p.edit().putBoolean("screenOnLocked", v).apply()
+
+    var lockHints: Int
+        get() = p.getInt("lockHints", 0)
+        set(v) = p.edit().putInt("lockHints", v).apply()
 
     var maxAccuracyM: Double
         get() = p.getFloat("maxAccuracyM", TrackRules.MAX_ACCURACY_M.toFloat()).toDouble()

@@ -12,6 +12,37 @@ import android.graphics.Typeface
 
 object Marks {
 
+    fun crosshair(context: Context, courseDeg: Double, mapTurn: Double, stale: Boolean): Bitmap {
+        val d = context.resources.displayMetrics.density
+        var side = (64 * d).toInt(); if (side % 2 == 0) side += 1
+        val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val c = side / 2f
+        val ink = if (stale) Color.rgb(150, 154, 162) else Color.rgb(59, 130, 246)
+        val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4.5f * d; color = Color.argb(210, 0, 0, 0); strokeCap = Paint.Cap.ROUND }
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f * d; color = ink; strokeCap = Paint.Cap.ROUND }
+        val ring = 11f * d
+        val t0 = 6f * d; val t1 = 19f * d     // ticks run from inside the ring to outside it, with a gap at the very middle
+        for (p in listOf(dark, line)) {
+            canvas.drawCircle(c, c, ring, p)
+            canvas.drawLine(c, c - t1, c, c - t0, p); canvas.drawLine(c, c + t0, c, c + t1, p)
+            canvas.drawLine(c - t1, c, c - t0, c, p); canvas.drawLine(c + t0, c, c + t1, c, p)
+        }
+        canvas.drawCircle(c, c, 3.2f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 0, 0, 0) })
+        canvas.drawCircle(c, c, 2f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink })
+        if (!courseDeg.isNaN()) {
+            canvas.save()
+            canvas.rotate((courseDeg + mapTurn).toFloat(), c, c)
+            val tip = android.graphics.Path().apply {
+                moveTo(c, c - 29f * d); lineTo(c - 5f * d, c - 21.5f * d); lineTo(c + 5f * d, c - 21.5f * d); close()
+            }
+            canvas.drawPath(tip, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * d; color = Color.argb(210, 0, 0, 0); strokeJoin = Paint.Join.ROUND })
+            canvas.drawPath(tip, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink })
+            canvas.restore()
+        }
+        return bitmap
+    }
+
     fun position(context: Context, heading: Double, mapTurn: Double): Bitmap {
         val scale = context.resources.displayMetrics.density
         val side = (72 * scale).toInt()

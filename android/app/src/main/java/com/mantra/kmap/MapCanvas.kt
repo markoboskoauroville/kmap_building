@@ -41,6 +41,19 @@ class MapCanvas(private val context: Context, private val store: Store) {
     private var lastFix: Fix? = null
     private var heading = Double.NaN
 
+    private var positionItem: MarkerItem? = null
+    private var symbolKey = ""
+    private var shownLat = Double.NaN; private var shownLon = Double.NaN
+    private var shownAt = 0L
+    private var glide: android.animation.ValueAnimator? = null
+    private var stale = false
+    var locked = false
+        private set
+    var headingUp = false
+    var onDragWhileLocked: (() -> Unit)? = null
+    private var downX = 0f; private var downY = 0f; private var multi = false
+    private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop * 1.5f
+
     var onTap: ((Double, Double) -> Unit)? = null
 
     private val taps = android.view.GestureDetector(
@@ -62,6 +75,7 @@ class MapCanvas(private val context: Context, private val store: Store) {
         @Suppress("ClickableViewAccessibility")
         view.setOnTouchListener { _, event ->
             taps.onTouchEvent(event)
+            if (locked) watchWhileLocked(event)
             false
         }
         view.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
@@ -215,45 +229,145 @@ class MapCanvas(private val context: Context, private val store: Store) {
     }
 
     fun drawPosition(fix: Fix?) {
+        val before = lastFix
         lastFix = fix
-        redrawPosition()
+        if (fix == null) { glide?.cancel(); removePosition(); return }
+        stale = false
+        heading = fix.bearingDeg?.takeIf { (fix.speedMs ?: 1f) > 0.4f }?.toDouble() ?: Double.NaN
+        ensureMarker()
+        ring(fix)
+        val fromLat = shownLat; val fromLon = shownLon
+        val now = android.os.SystemClock.elapsedRealtime()
+        val gap = if (before != null) now - shownAt else 0L
+        shownAt = now
+        glide?.cancel()
+        val far = fromLat.isNaN() || Geo.distance(fromLat, fromLon, fix.lat, fix.lon) > 300.0
+        if (far || gap <= 0L) { show(fix.lat, fix.lon); return }
+        glide = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = gap.coerceIn(250L, 1200L)
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { v ->
+                val k = v.animatedValue as Float
+                show(fromLat + (fix.lat - fromLat) * k, fromLon + (fix.lon - fromLon) * k)
+            }
+            start()
+        }
+    }
+
+    private fun show(lat: Double, lon: Double) {
+        shownLat = lat; shownLon = lon
+        positionItem?.geoPoint = GeoPoint(lat, lon)
+        positionLayer?.populate()
+        if (locked) {
+            val p = map.mapPosition
+            p.setPosition(lat, lon)
+            if (headingUp && !heading.isNaN()) p.bearing = -heading.toFloat() else if (!headingUp) p.bearing = 0f
+            map.setMapPosition(p)
+        }
+        map.updateMap(true)
+    }
+
+    fun setStale(old: Boolean) {
+        if (old == stale) return
+        stale = old
+        if (lastFix != null) { ensureMarker(); map.updateMap(true) }
     }
 
     fun setHeading(degrees: Double) {
-        val before = heading
         heading = degrees
-        if (lastFix != null && (before.isNaN() || Math.abs(before - degrees) > 4.0)) redrawPosition()
+        if (lastFix != null) ensureMarker()
     }
 
-    private fun redrawPosition() {
-        positionLayer?.let { map.layers().remove(it) }
-        positionLayer = null
-        accuracyRing?.let { map.layers().remove(it) }
-        accuracyRing = null
-        val fix = lastFix ?: run { map.updateMap(true); return }
-        val metres = fix.accuracyM?.toDouble() ?: 0.0
-        if (metres > 1.0) {
-            val ring = PathLayer(map, 0x993B82F6.toInt(), 2f)
-            val points = ArrayList<GeoPoint>(49)
-            for (step in 0..48) {
-                val angle = Math.toRadians(step * 360.0 / 48.0)
-                val dLat = metres * Math.cos(angle) / 111_320.0
-                val dLon = metres * Math.sin(angle) / (111_320.0 * Math.cos(Math.toRadians(fix.lat)).coerceAtLeast(0.01))
-                points.add(GeoPoint(fix.lat + dLat, fix.lon + dLon))
-            }
-            ring.setPoints(points)
-            map.layers().add(ring)
-            accuracyRing = ring
+    private fun ensureMarker() {
+        val turn = map.mapPosition.bearing.toDouble()
+        val key = "${if (heading.isNaN()) "-" else Math.round((heading + turn) / 4.0)}|$stale"
+        if (positionItem != null && key == symbolKey) return
+        symbolKey = key
+        val symbol = MarkerSymbol(bitmapOf(Marks.crosshair(context, heading, turn, stale)), MarkerSymbol.HotspotPlace.CENTER)
+        val item = positionItem
+        if (item == null) {
+            val at = if (shownLat.isNaN()) lastFix?.let { GeoPoint(it.lat, it.lon) } ?: return else GeoPoint(shownLat, shownLon)
+            val it2 = MarkerItem("here", "", at).apply { marker = symbol }
+            positionItem = it2
+            val layer = ItemizedLayer(map, mutableListOf<MarkerInterface>(it2), symbol, null)
+            map.layers().add(layer)
+            positionLayer = layer
+        } else {
+            item.marker = symbol
+            positionLayer?.populate()
         }
-        val symbol = MarkerSymbol(
-            bitmapOf(Marks.position(context, heading, map.mapPosition.bearing.toDouble())),
-            MarkerSymbol.HotspotPlace.CENTER,
-        )
-        val item = MarkerItem("here", "", GeoPoint(fix.lat, fix.lon)).apply { marker = symbol }
-        val layer = ItemizedLayer(map, mutableListOf<MarkerInterface>(item), symbol, null)
-        map.layers().add(layer)
-        positionLayer = layer
+    }
+
+    private fun ring(fix: Fix) {
+        val metres = fix.accuracyM?.toDouble() ?: 0.0
+        if (metres <= 1.0) { accuracyRing?.let { map.layers().remove(it) }; accuracyRing = null; return }
+        val points = ArrayList<GeoPoint>(49)
+        for (step in 0..48) {
+            val angle = Math.toRadians(step * 360.0 / 48.0)
+            val dLat = metres * Math.cos(angle) / 111_320.0
+            val dLon = metres * Math.sin(angle) / (111_320.0 * Math.cos(Math.toRadians(fix.lat)).coerceAtLeast(0.01))
+            points.add(GeoPoint(fix.lat + dLat, fix.lon + dLon))
+        }
+        val r = accuracyRing ?: PathLayer(map, 0x553B82F6, 1.5f).also { r ->
+            accuracyRing = r
+            val i = positionLayer?.let { map.layers().indexOf(it) } ?: -1
+            if (i >= 0) map.layers().add(i, r) else map.layers().add(r)
+        }
+        r.setPoints(points)
+    }
+
+    private fun removePosition() {
+        positionLayer?.let { map.layers().remove(it) }; positionLayer = null; positionItem = null
+        accuracyRing?.let { map.layers().remove(it) }; accuracyRing = null
+        shownLat = Double.NaN; shownLon = Double.NaN; symbolKey = ""
         map.updateMap(true)
+    }
+
+    fun setFocusY(fy: Float) {
+        if (Math.abs(map.viewport().mapViewCenterY - fy) < 0.002f) return
+        map.viewport().setMapViewCenter(0f, fy)
+        if (locked && !shownLat.isNaN()) show(shownLat, shownLon) else map.updateMap(true)
+    }
+
+    fun centreOnce(fix: Fix) {
+        val z = if (map.mapPosition.zoomLevel < 14) 17 else map.mapPosition.zoomLevel
+        val p = MapPosition(fix.lat, fix.lon, if (z == map.mapPosition.zoomLevel) map.mapPosition.scale else (1 shl z).toDouble())
+        p.bearing = map.mapPosition.bearing
+        map.animator().animateTo(450, p)
+    }
+
+    fun lock(on: Boolean, fix: Fix?) {
+        locked = on
+        multi = false
+        if (on) {
+            fix?.let { centreOnce(it) }
+            view.postDelayed({ if (locked && !shownLat.isNaN()) show(shownLat, shownLon) }, 480)
+        } else if (headingUp) northUp()
+    }
+
+    private fun watchWhileLocked(e: android.view.MotionEvent) {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; multi = false }
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> multi = true
+            android.view.MotionEvent.ACTION_MOVE -> {
+                if (multi || e.pointerCount > 1) {
+                    multi = true
+                    view.post { if (locked && !shownLat.isNaN()) show(shownLat, shownLon) }
+                } else if (Math.hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > slop) {
+                    locked = false
+                    onDragWhileLocked?.invoke()
+                }
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                if (multi) view.postDelayed({ if (locked && !shownLat.isNaN()) show(shownLat, shownLon) }, 120)
+        }
+    }
+
+    fun crosshairOnScreen(): Pair<Float, Float>? {
+        if (shownLat.isNaN()) return null
+        val pt = org.oscim.core.Point()
+        map.viewport().toScreenPoint(GeoPoint(shownLat, shownLon), false, pt)
+        return pt.x.toFloat() to pt.y.toFloat()
     }
 
     private fun bitmapOf(b: Bitmap): org.oscim.backend.canvas.Bitmap =
@@ -265,10 +379,7 @@ class MapCanvas(private val context: Context, private val store: Store) {
         map.animator().animateTo(500, p)
     }
 
-    fun centreOn(fix: Fix) {
-        val z = maxOf(map.mapPosition.zoomLevel, 17)
-        goTo(fix.lat, fix.lon, z)
-    }
+    fun centreOn(fix: Fix) = centreOnce(fix)
 
     fun zoomIn() = map.animator().animateZoom(200, 2.0, 0f, 0f)
 

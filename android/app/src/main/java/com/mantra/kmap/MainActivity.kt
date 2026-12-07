@@ -39,8 +39,11 @@ class MainActivity : ComponentActivity() {
     val walks = mutableStateOf<List<Tracks.TrackFile>>(emptyList())
     val hidden = mutableStateOf<Set<String>>(emptySet())
     val download = mutableStateOf<String?>(null)
-    val follow = mutableStateOf(false)
-    val followRec = mutableStateOf(true)          // v10: keep the map on me while recording (Settings)
+    val locked = mutableStateOf(false)
+    val lockOnRecord = mutableStateOf(true)
+    val headingUp = mutableStateOf(false)
+    val screenOnLocked = mutableStateOf(false)
+    private var centreWhenFix = false
     val maxAcc = androidx.compose.runtime.mutableDoubleStateOf(TrackRules.MAX_ACCURACY_M)
     val hasKey = mutableStateOf(false)
     val tick = mutableIntStateOf(0)
@@ -115,13 +118,30 @@ class MainActivity : ComponentActivity() {
         statusOn.value = store.statusOn
         feet.value = store.feet
         coordFormat.value = store.coordFormat
-        followRec.value = store.follow
+        lockOnRecord.value = store.lockOnRecord
+        headingUp.value = store.headingUp
+        screenOnLocked.value = store.screenOnLocked
         TrackRules.maxAccuracyM = store.maxAccuracyM
         maxAcc.doubleValue = store.maxAccuracyM
         Elevation.init(applicationContext)
         Owners.load(applicationContext); owners.intValue = Owners.count
         val c = MapCanvas(this, store)
         canvas = c
+        c.headingUp = store.headingUp
+        c.onDragWhileLocked = {
+            locked.value = false; store.locked = false; keepScreen()
+            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            say("Lock released: you moved the map")
+        }
+        if (store.locked) { locked.value = true; c.lock(true, null); keepScreen() }   // the lock survives a return to the app
+        lifecycleScope.launch {   // v12: the crosshair goes grey when the fix is older than 10 s
+            while (true) {
+                delay(2_000)
+                val f = Trail.fix.value
+                val age = f?.let { x -> x.elapsedMs?.let { android.os.SystemClock.elapsedRealtime() - it } ?: (System.currentTimeMillis() - x.timeMs) }
+                c.setStale(age != null && age > 10_000)
+            }
+        }
         c.onTap = { lat, lon ->
             val p = land.value.parcelAt(lat, lon)
             tapped.value = p
@@ -158,7 +178,7 @@ class MainActivity : ComponentActivity() {
         smooth(f)
         if (f != null) checkMap(f.lat, f.lon)
         canvas?.drawPosition(f)
-        if (f != null && (follow.value || Trail.isRecording() && store.follow)) canvas?.centreOn(f)
+        if (f != null && centreWhenFix) { centreWhenFix = false; canvas?.centreOnce(f); say(null) }
     }
 
     private fun smooth(f: Fix?) {
@@ -171,7 +191,34 @@ class MainActivity : ComponentActivity() {
     }
 
     fun setStatusOn(on: Boolean) { statusOn.value = on; store.statusOn = on }
-    fun setFollowRec(on: Boolean) { followRec.value = on; store.follow = on }
+    fun setLockOnRecord(on: Boolean) { lockOnRecord.value = on; store.lockOnRecord = on }
+    fun setHeadingUp(on: Boolean) { headingUp.value = on; store.headingUp = on; canvas?.headingUp = on; if (!on) canvas?.northUp() }
+    fun setScreenOnLocked(on: Boolean) { screenOnLocked.value = on; store.screenOnLocked = on; keepScreen() }
+
+    fun setLocked(on: Boolean, why: String? = null) {
+        if (locked.value == on) return
+        locked.value = on
+        store.locked = on
+        canvas?.lock(on, Trail.fix.value)
+        window.decorView.performHapticFeedback(
+            if (on) android.view.HapticFeedbackConstants.LONG_PRESS else android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        keepScreen()
+        when {
+            why != null -> say(why)
+            on && Trail.fix.value == null -> say("Locked on me · waiting for GPS")
+            on && store.lockHints < 3 -> { store.lockHints = store.lockHints + 1; say("Locked on me · long-press ME to release") }
+            !on -> say("Lock released")
+        }
+    }
+
+    private fun keepScreen() {
+        if (locked.value && screenOnLocked.value) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    fun setFocusY(fy: Float) { canvas?.setFocusY(fy) }
+
+    fun crosshairAt(): Pair<Float, Float>? = canvas?.crosshairOnScreen()
     fun setMaxAcc(m: Double) { maxAcc.doubleValue = m; store.maxAccuracyM = m; TrackRules.maxAccuracyM = m }
     fun setFeet(on: Boolean) { feet.value = on; store.feet = on }
     fun setFormat(f: Coords.Format) { coordFormat.value = f; store.coordFormat = f }
@@ -350,13 +397,14 @@ class MainActivity : ComponentActivity() {
     fun pickKey() = pickKeyFile.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
 
     fun centreOnMe() {
+        if (locked.value) { setLocked(false); return }   // a tap on ME while locked releases
         val f = Trail.fix.value
         if (f == null) {
             say(if (hasLocation()) "Waiting for GPS" else "Location is off for this app")
-            if (!hasLocation()) askForLocation()
+            if (!hasLocation()) askForLocation() else centreWhenFix = true
             return
         }
-        canvas?.centreOn(f)
+        canvas?.centreOnce(f)
     }
 
     fun goToLand() {
@@ -371,6 +419,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         TrailService.start(this, TrailService.defaultName())
+        if (lockOnRecord.value) setLocked(true, "Recording · locked on me")
         say("Recording. It goes on with the screen off; the notification stops it too.")
     }
 

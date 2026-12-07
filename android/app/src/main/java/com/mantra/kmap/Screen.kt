@@ -46,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,12 +78,18 @@ fun Screen(a: MainActivity) {
         val stats by Trail.stats.collectAsState()
         val land = a.land.value
 
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        var topEdge by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        var bottomEdge by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        var rootH by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        androidx.compose.runtime.LaunchedEffect(topEdge, bottomEdge, rootH) {
+            if (rootH > 0f && bottomEdge > topEdge) a.setFocusY(((topEdge + bottomEdge) / 2f - rootH / 2f) / (rootH / 2f))
+        }
+        Box(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned { rootH = it.size.height.toFloat() }) {
             a.canvas?.let { c -> AndroidView(factory = { c.view }, modifier = Modifier.fillMaxSize()) }
 
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
                 val standing = LandMath.standing(land, fix)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.onGloballyPositioned { topEdge = it.boundsInRoot().bottom }, verticalAlignment = Alignment.CenterVertically) {
                     Banner(land, standing, Modifier.weight(1f))
                     Spacer(Modifier.width(6.dp))
                     VersionChip(a)
@@ -101,6 +109,7 @@ fun Screen(a: MainActivity) {
 
                 Spacer(Modifier.weight(1f))
 
+                Column(Modifier.onGloballyPositioned { bottomEdge = it.boundsInRoot().top }) {
                 if (recordingSince != null) {
                     Card {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -121,10 +130,12 @@ fun Screen(a: MainActivity) {
                 Attribution(a)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Key("Maps", Modifier.weight(1f)) { sheet = if (sheet == Sheet.MAPS) Sheet.NONE else Sheet.MAPS }
-                    Key(if (a.follow.value) "Me ●" else "Me", Modifier.weight(1f), onLong = { a.follow.value = !a.follow.value }) { a.centreOnMe() }
+                    Key(if (a.locked.value) "Me 🔒" else "Me", Modifier.weight(1f), filled = a.locked.value,
+                        onLong = { a.setLocked(!a.locked.value) }) { a.centreOnMe() }
                     Key("Land", Modifier.weight(1f)) { a.goToLand() }
                     if (recordingSince == null) Key("● Record", Modifier.weight(1.3f), colour = Rec) { a.startRecording() }
                     Key("Walks", Modifier.weight(1f)) { sheet = if (sheet == Sheet.WALKS) Sheet.NONE else Sheet.WALKS }
+                }
                 }
             }
             Column(Modifier.align(Alignment.CenterEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(end = 12.dp)) {
@@ -323,8 +334,14 @@ private fun SettingsSheet(a: MainActivity) {
     Pick("Coordinates: HTRS96/TM", "the Croatian grid, east and north in metres (as the cadastre)", "", a.coordFormat.value == Coords.Format.HTRS) { a.setFormat(Coords.Format.HTRS) }
 
     Head("Walk recording")
-    Toggle("Follow me on the map", "The map moves with you. The same as holding the Me key.", a.follow.value) { a.follow.value = it }
-    Toggle("Follow me while recording", "During a walk the map keeps you in the middle", a.followRec.value) { a.setFollowRec(it) }
+    Text("ME: a tap puts you in the middle of the map once. A long press locks the map on you: you stay in the middle and " +
+        "the map moves under you; a drag with a finger, a tap or another long press on ME releases it.",
+        color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
+    Toggle("Start locked when recording", "A walk starts with the map locked on you", a.lockOnRecord.value) { a.setLockOnRecord(it) }
+    Pick("Locked map: north up", "north is always at the top", "", !a.headingUp.value) { a.setHeadingUp(false) }
+    Pick("Locked map: heading up", "the map turns with your direction of travel while you move", "", a.headingUp.value) { a.setHeadingUp(true) }
+    Toggle("Keep the screen on while locked", "Off by default. The screen is the largest drain on the battery: often 10 to 20 % " +
+        "an hour at middle brightness, more in sun.", a.screenOnLocked.value) { a.setScreenOnLocked(it) }
     listOf(20.0 to "strict: fewer points under trees", 50.0 to "the usual", 100.0 to "loose: more points, more wobble").forEach { (m, w) ->
         Pick("Leave out points worse than ${m.toInt()} m", w, "", a.maxAcc.doubleValue == m) { a.setMaxAcc(m) }
     }
@@ -674,12 +691,13 @@ private fun Small(text: String, onClick: () -> Unit) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun Key(text: String, modifier: Modifier = Modifier, colour: Color = Ink, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun Key(text: String, modifier: Modifier = Modifier, colour: Color = Ink, filled: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
     Box(
-        modifier.height(52.dp).clip(RoundedCornerShape(14.dp)).background(Panel).border(1.dp, Line, RoundedCornerShape(14.dp))
+        modifier.height(52.dp).clip(RoundedCornerShape(14.dp)).background(if (filled) Color(0xFF3B82F6) else Panel)
+            .border(1.dp, if (filled) Color(0xFF9CC2FF) else Line, RoundedCornerShape(14.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLong),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = colour, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+    ) { Text(text, color = if (filled) Color.White else colour, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
 }
 
 @Composable
