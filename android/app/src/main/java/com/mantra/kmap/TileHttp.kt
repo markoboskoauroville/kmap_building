@@ -63,12 +63,19 @@ object Tiles {
         }
     }
 
+    fun isPackedAt(s: Source, z: Int, x: Int, y: Int): Boolean {
+        val c = context ?: return false
+        if (s.bundle == null || z !in s.bundleZooms) return false
+        return runCatching { c.assets.open("tiles/${s.bundle}/$z/$x/$y.${s.bundleExt}").close(); true }.getOrDefault(false)
+    }
+
     fun keptDir(c: Context, id: String): File = File(File(c.filesDir, "tiles"), id)
 
     private fun keptFile(c: Context, s: Source, z: Int, x: Int, y: Int): File =
         File(keptDir(c, s.id), "$z/$x/$y")
 
     fun get(s: Source, z: Int, x: Int, y: Int, online: Boolean): ByteArray? {
+        if (s.kind == Source.Kind.GRID) return Wmts.gridTile
         val c = context ?: return null
         if (s.bundle != null && z in s.bundleZooms) {
             runCatching {
@@ -77,6 +84,13 @@ object Tiles {
         }
         val kept = keptFile(c, s, z, x, y)
         if (kept.exists() && kept.length() > 0) return runCatching { kept.readBytes() }.getOrNull()
+        if (s.kind == Source.Kind.WMTS3765) {
+            val bytes = Wmts.render(s.wmtsLayer ?: return null, z, x, y, File(File(c.filesDir, "tiles"), "wmts")) { u ->
+                if (online) fetch(u) else null
+            } ?: return null
+            if (s.keep) runCatching { kept.parentFile?.mkdirs(); kept.writeBytes(bytes) }
+            return bytes
+        }
         if (!online) return null
         val url = Sources.url(s, z, x, y, googleSession, googleKey) ?: return null
         val bytes = fetch(url) ?: return null

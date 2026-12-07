@@ -91,6 +91,7 @@ fun Screen(a: MainActivity) {
                 }
                 a.note.value?.let { Card { Text(it, color = Ink, fontSize = 14.sp) } }
                 a.download.value?.let { Card { Text(it, color = Amber, fontSize = 13.sp) } }
+                a.mapNote.value?.let { Card { Text(it, color = Amber, fontSize = 13.sp) } }
 
                 Spacer(Modifier.weight(1f))
 
@@ -241,8 +242,11 @@ private fun MapsSheet(a: MainActivity) {
     Pick("Coordinates: HTRS96/TM", "the Croatian grid, east and north in metres (as the cadastre)", "", a.coordFormat.value == Coords.Format.HTRS) { a.setFormat(Coords.Format.HTRS) }
 
     Head("Base map")
+    val now = Sources.byId(a.baseId.value)?.name.orEmpty()
+    Pick("Automatic", "the packed aerial on the land, the state aerial online elsewhere, OpenStreetMap outside Croatia",
+        if (!a.baseManual.value) "Now: $now" else "", !a.baseManual.value) { a.chooseAutomatic() }
     Sources.BASES.forEach { s ->
-        val chosen = a.baseId.value == s.id
+        val chosen = a.baseManual.value && a.baseId.value == s.id
         val extra = when {
             s.needsKey && !a.hasKey.value -> " · needs your Google key"
             s.kind == Source.Kind.VECTOR_FILE && !MapDownload.isPresent(a) -> " · not downloaded yet"

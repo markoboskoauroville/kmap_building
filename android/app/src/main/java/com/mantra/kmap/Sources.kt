@@ -17,9 +17,10 @@ data class Source(
     val alpha: Float = 1f,
     val googleType: String? = null,
     val googleRoads: Boolean = false,
+    val wmtsLayer: String? = null,
 ) {
     enum class Group { BASE, OVERLAY }
-    enum class Kind { XYZ, WMS, GOOGLE, BUNDLE, VECTOR_FILE, NONE }
+    enum class Kind { XYZ, WMS, WMTS3765, GOOGLE, BUNDLE, VECTOR_FILE, GRID, NONE }
 
     val needsKey: Boolean get() = kind == Kind.GOOGLE
     val offlineWord: String
@@ -43,9 +44,9 @@ object Sources {
 
     val BASES: List<Source> = listOf(
         Source(
-            "dof", "Aerial, DGU orthophoto", Source.Group.BASE, Source.Kind.BUNDLE, null, "Aerial: $DGU_CREDIT",
-            minZoom = 10, maxZoom = 18, bundle = "dof", bundleZooms = 12..18,
-            note = "The land and the village are in the app: works with no signal. Clean official tiles (WMTS).",
+            "dof", "Aerial, DGU orthophoto", Source.Group.BASE, Source.Kind.WMTS3765, "wmts", "Aerial: $DGU_CREDIT",
+            minZoom = 7, maxZoom = 19, bundle = "dof", bundleZooms = 12..18, keep = true, wmtsLayer = "DOF",
+            note = "The land and the village are in the app (no signal needed); elsewhere in Croatia the same clean state tiles come online and stay on the phone once seen.",
         ),
         Source(
             "dof2023", "Aerial, DGU 2022/23 (online)", Source.Group.BASE, Source.Kind.WMS,
@@ -60,13 +61,13 @@ object Sources {
             note = "The older flight, to compare. DGU marks every online tile.",
         ),
         Source(
-            "hok", "Base map 1:5 000, DGU HOK", Source.Group.BASE, Source.Kind.BUNDLE, null, "HOK5: $DGU_CREDIT",
-            minZoom = 12, maxZoom = 18, bundle = "hok", bundleZooms = 14..17,
+            "hok", "Base map 1:5 000, DGU HOK", Source.Group.BASE, Source.Kind.WMTS3765, "wmts", "HOK5: $DGU_CREDIT",
+            minZoom = 12, maxZoom = 18, bundle = "hok", bundleZooms = 14..17, keep = true, wmtsLayer = "HOK",
             note = "Contours, dry-stone walls, field names. Packed in the app for the land and the village.",
         ),
         Source(
-            "tk25", "Topographic 1:25 000, DGU TK25", Source.Group.BASE, Source.Kind.BUNDLE, null, "TK25: $DGU_CREDIT",
-            minZoom = 10, maxZoom = 17, bundle = "tk25", bundleZooms = 12..16,
+            "tk25", "Topographic 1:25 000, DGU TK25", Source.Group.BASE, Source.Kind.WMTS3765, "wmts", "TK25: $DGU_CREDIT",
+            minZoom = 9, maxZoom = 17, bundle = "tk25", bundleZooms = 12..16, keep = true, wmtsLayer = "TK25",
             note = "The island round the land, packed in the app.",
         ),
         Source(
@@ -151,7 +152,9 @@ object Sources {
             minZoom = 9, maxZoom = 18, note = "Buoys, lights, harbours. Online only."),
     )
 
-    val ALL: List<Source> = BASES + OVERLAYS
+    val GRID = Source("grid", "Grid", Source.Group.BASE, Source.Kind.GRID, "grid", "", minZoom = 2, maxZoom = 22)
+
+    val ALL: List<Source> = BASES + OVERLAYS + GRID
 
     fun byId(id: String?): Source? = ALL.firstOrNull { it.id == id }
 
@@ -162,6 +165,7 @@ object Sources {
     fun url(s: Source, z: Int, x: Int, y: Int, session: String? = null, key: String? = null): String? {
         val t = s.url ?: return null
         return when (s.kind) {
+            Source.Kind.WMTS3765, Source.Kind.GRID -> null
             Source.Kind.WMS -> t.replace("{bbox}", bbox3857(z, x, y))
             Source.Kind.GOOGLE -> if (session.isNullOrEmpty() || key.isNullOrEmpty()) null
             else t.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y").replace("{session}", session).replace("{key}", key)

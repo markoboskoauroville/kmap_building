@@ -153,8 +153,10 @@ class MapCanvas(private val context: Context, private val store: Store) {
         load()
     }
 
+    private val grid: BitmapTileLayer by lazy { BitmapTileLayer(map, tileSource(Sources.GRID)) }
+
     private fun restack() {
-        val ours = listOfNotNull(base) + baseExtras + overlays.values + campLayers + walkLayers +
+        val ours = listOf<org.oscim.layers.Layer>(grid) + listOfNotNull(base) + baseExtras + overlays.values + campLayers + walkLayers +
             listOfNotNull(recordingPath, accuracyRing, positionLayer)
         ours.forEach { map.layers().remove(it) }
         ours.forEach { map.layers().add(it) }

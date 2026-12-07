@@ -48,6 +48,12 @@ class MainActivity : ComponentActivity() {
     val smoothEle = mutableStateOf<Double?>(null)
     private var smoothAt = 0L
     private var smoothDatum: Elevation.Datum? = null
+    val baseManual = mutableStateOf(false)
+    val mapNote = mutableStateOf<String?>(null)
+    private var checkedAt: Pair<Double, Double>? = null
+    private var checkedTime = 0L
+    private var mode: String? = null
+    private var checking = false
     private var downloadJob: Job? = null
     private var pendingRecord = false
 
@@ -87,6 +93,7 @@ class MainActivity : ComponentActivity() {
         overlayIds.value = store.overlays
         hidden.value = store.hiddenWalks
         hasKey.value = !store.googleKey.isNullOrEmpty()
+        baseManual.value = store.baseManual
         statusOn.value = store.statusOn
         feet.value = store.feet
         coordFormat.value = store.coordFormat
@@ -106,6 +113,7 @@ class MainActivity : ComponentActivity() {
             }
             if (l == null) say("The land data is not in this build") else land.value = l
             applyLayers()
+            checkMap(store.lastLat, store.lastLon, force = true)
             refreshWalks()
         }
         lifecycleScope.launch { Trail.fix.collect { f -> onFix(f) } }
@@ -126,6 +134,7 @@ class MainActivity : ComponentActivity() {
 
     private fun onFix(f: Fix?) {
         smooth(f)
+        if (f != null) checkMap(f.lat, f.lon)
         canvas?.drawPosition(f)
         if (f != null && (follow.value || Trail.isRecording() && store.follow)) canvas?.centreOn(f)
     }
@@ -181,9 +190,84 @@ class MainActivity : ComponentActivity() {
     }
 
     fun chooseBase(s: Source) {
-        baseId.value = s.id
-        store.base = s.id
+        baseManual.value = true
+        store.baseManual = true
+        setBaseId(s.id)
+        recheck()
+    }
+
+    fun chooseAutomatic() {
+        baseManual.value = false
+        store.baseManual = false
+        mode = null
+        recheck()
+    }
+
+    private fun setBaseId(id: String) {
+        baseId.value = id
+        store.base = id
         applyBase()
+    }
+
+    private fun recheck() {
+        val f = Trail.fix.value
+        if (f != null) checkMap(f.lat, f.lon, force = true) else checkMap(store.lastLat, store.lastLon, force = true)
+    }
+
+    private fun isOnline(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun checkMap(lat: Double, lon: Double, force: Boolean = false) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = checkedAt
+        if (!force && last != null && Geo.distance(last.first, last.second, lat, lon) < 300 && now - checkedTime < 20_000) return
+        if (checking) return
+        checking = true
+        checkedAt = lat to lon; checkedTime = now
+        lifecycleScope.launch {
+            try {
+                val online = isOnline()
+                val z = 15
+                val x = Geo.tileX(lon, z); val y = Geo.tileY(lat, z)
+                val dof = Sources.byId("dof")!!
+                val packedHere = withContext(Dispatchers.IO) { Tiles.isPackedAt(dof, z, x, y) }
+                if (!baseManual.value) {
+                    val dguAnswers = !packedHere && online && withContext(Dispatchers.IO) { Tiles.get(dof, z, x, y, online = true) != null }
+                    val want = when {
+                        packedHere -> "packed"
+                        dguAnswers -> "dgu"
+                        online -> "osm"
+                        else -> "none"
+                    }
+                    if (want != mode) {
+                        val firstTime = mode == null
+                        mode = want
+                        val id = if (want == "osm") "osm" else "dof"
+                        if (id != baseId.value) setBaseId(id)
+                        if (!firstTime || want != "packed") say(when (want) {
+                            "packed" -> "Map: the aerial packed in the app (the land)"
+                            "dgu" -> "Map: state aerial from the internet (away from the land)"
+                            "osm" -> "Map: OpenStreetMap (no state aerial here)"
+                            else -> null
+                        })
+                    }
+                }
+                val s = Sources.byId(baseId.value)
+                val hasHere = when {
+                    s == null -> false
+                    s.kind == Source.Kind.VECTOR_FILE -> MapDownload.isPresent(this@MainActivity)
+                    s.kind == Source.Kind.NONE -> true
+                    else -> withContext(Dispatchers.IO) { Tiles.get(s, z, x, y, online = false) != null }
+                }
+                mapNote.value = if (!online && !hasHere) "No offline map here" else null
+            } finally {
+                checking = false
+            }
+        }
     }
 
     private fun applyLayers() {

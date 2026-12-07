@@ -49,4 +49,8 @@ class Store(context: Context) {
     var coordFormat: Coords.Format
         get() = runCatching { Coords.Format.valueOf(p.getString("coordFormat", null) ?: "DECIMAL") }.getOrDefault(Coords.Format.DECIMAL)
         set(v) = p.edit().putString("coordFormat", v.name).apply()
+
+    var baseManual: Boolean
+        get() = p.getBoolean("baseManual", false)
+        set(v) = p.edit().putBoolean("baseManual", v).apply()
 }
