@@ -81,15 +81,19 @@ fun Screen(a: MainActivity) {
         var topEdge by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
         var bottomEdge by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
         var rootH by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-        androidx.compose.runtime.LaunchedEffect(topEdge, bottomEdge, rootH) {
-            if (rootH > 0f && bottomEdge > topEdge) a.setFocusY(((topEdge + bottomEdge) / 2f - rootH / 2f) / (rootH / 2f))
+        var rootW by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        var leftEdge by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        var rightEdge by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        androidx.compose.runtime.LaunchedEffect(topEdge, bottomEdge, rootH, leftEdge, rightEdge, rootW) {
+            if (rootH > 0f && rootW > 0f && bottomEdge > topEdge && rightEdge > leftEdge)
+                a.setFocus(((leftEdge + rightEdge) / 2f - rootW / 2f) / (rootW / 2f), ((topEdge + bottomEdge) / 2f - rootH / 2f) / (rootH / 2f))
         }
-        Box(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned { rootH = it.size.height.toFloat() }) {
+        Box(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned { rootH = it.size.height.toFloat(); rootW = it.size.width.toFloat() }) {
             a.canvas?.let { c -> AndroidView(factory = { c.view }, modifier = Modifier.fillMaxSize()) }
 
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
                 val standing = LandMath.standing(land, fix)
-                Row(Modifier.onGloballyPositioned { topEdge = it.boundsInRoot().bottom }, verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.onGloballyPositioned { val b = it.boundsInRoot(); topEdge = b.bottom; leftEdge = b.left; rightEdge = b.right }, verticalAlignment = Alignment.CenterVertically) {
                     Banner(land, standing, Modifier.weight(1f))
                     Spacer(Modifier.width(6.dp))
                     VersionChip(a)

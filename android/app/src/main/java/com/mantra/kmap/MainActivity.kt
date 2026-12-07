@@ -216,7 +216,7 @@ class MainActivity : ComponentActivity() {
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    fun setFocusY(fy: Float) { canvas?.setFocusY(fy) }
+    fun setFocus(fx: Float, fy: Float) { canvas?.setFocus(fx, fy) }
 
     fun crosshairAt(): Pair<Float, Float>? = canvas?.crosshairOnScreen()
     fun setMaxAcc(m: Double) { maxAcc.doubleValue = m; store.maxAccuracyM = m; TrackRules.maxAccuracyM = m }

@@ -323,9 +323,10 @@ class MapCanvas(private val context: Context, private val store: Store) {
         map.updateMap(true)
     }
 
-    fun setFocusY(fy: Float) {
-        if (Math.abs(map.viewport().mapViewCenterY - fy) < 0.002f) return
-        map.viewport().setMapViewCenter(0f, fy)
+    fun setFocus(fx: Float, fy: Float) {
+        val v = map.viewport()
+        if (Math.abs(v.mapViewCenterY - fy) < 0.002f && Math.abs(v.mapViewCenterX - fx) < 0.002f) return
+        v.setMapViewCenter(fx, fy)
         if (locked && !shownLat.isNaN()) show(shownLat, shownLon) else map.updateMap(true)
     }
 
