@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
 
     fun sharePdf(f: File, name: String) {
         val dir = File(cacheDir, "share").apply { deleteRecursively(); mkdirs() }
-        val copy = File(dir, name.replace(Regex("[^A-Za-z0-9 ._-]"), "_") + ".pdf")
+        val copy = File(dir, name.replace(Regex("[^\\p{L}0-9 ._-]"), "_") + ".pdf")
         f.copyTo(copy, overwrite = true)
         val uri = FileProvider.getUriForFile(this, "$packageName.files", copy)
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf")

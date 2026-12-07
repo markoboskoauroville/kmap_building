@@ -228,7 +228,7 @@ private fun TopKey(text: String, onClick: () -> Unit) {
 
 @Composable
 private fun ParcelCard(land: Land, p: Parcel, onOwners: (() -> Unit)?, onDoc: ((Docs.Kind) -> Unit)?, onClose: () -> Unit) {
-    Card {
+    Card { Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Parcel ${p.number}", color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -249,7 +249,7 @@ private fun ParcelCard(land: Land, p: Parcel, onOwners: (() -> Unit)?, onDoc: ((
                 Small("Vlasnički list") { open(Docs.Kind.ZK) }
             }
         }
-    }
+    } }
 }
 
 @Composable
