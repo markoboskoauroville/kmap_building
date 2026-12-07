@@ -706,6 +706,7 @@ private fun Key(text: String, modifier: Modifier = Modifier, colour: Color = Ink
     ) { Text(text, color = if (filled) Color.White else colour, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun MyLocation(onMe: Boolean, locked: Boolean, onLong: () -> Unit, onClick: () -> Unit) {
     val blue = Color(0xFF3B82F6)
