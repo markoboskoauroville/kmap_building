@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private var checkedTime = 0L
     private var mode: String? = null
     private var checking = false
+    private var wasOnline: Boolean? = null
     private var downloadJob: Job? = null
     private var pendingRecord = false
 
@@ -231,6 +232,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val online = isOnline()
+                if (online && wasOnline == false) applyLayers()
+                wasOnline = online
                 val z = 15
                 val x = Geo.tileX(lon, z); val y = Geo.tileY(lat, z)
                 val dof = Sources.byId("dof")!!
