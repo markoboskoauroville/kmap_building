@@ -1,4 +1,5 @@
 import java.io.InputStreamReader
+import java.time.LocalDate
 import java.util.Properties
 
 plugins {
@@ -7,6 +8,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val buildDate: String = LocalDate.now().let { d -> "${d.dayOfMonth}.${d.monthValue}.${d.year}" }
 val appVersion = (project.findProperty("appVersion") as String? ?: "1").trim().toInt()
 
 val bundle = Properties().apply {
@@ -26,7 +28,7 @@ android {
         versionCode = appVersion
         versionName = appVersion.toString()
         resValue("string", "app_name", appLabel)
-        buildConfigField("String", "BUILD_DATE", "\"" + java.time.LocalDate.now().let { "${it.dayOfMonth}.${it.monthValue}.${it.year}" } + "\"")
+        buildConfigField("String", "BUILD_DATE", "\"" + buildDate + "\"")
         buildConfigField("String", "APP_LABEL", "\"" + appLabel.replace("\"", "") + "\"")
     }
 
