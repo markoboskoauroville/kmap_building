@@ -83,12 +83,11 @@ object Tiles {
             }
         }
         val kept = keptFile(c, s, z, x, y)
-        if (kept.exists() && kept.length() > 0) return runCatching { kept.readBytes() }.getOrNull()
+        if (s.kind != Source.Kind.WMTS3765 && kept.exists() && kept.length() > 0) return runCatching { kept.readBytes() }.getOrNull()
         if (s.kind == Source.Kind.WMTS3765) {
             val bytes = Wmts.render(s.wmtsLayer ?: return null, z, x, y, File(File(c.filesDir, "tiles"), "wmts")) { u ->
                 if (online) fetch(u) else null
             } ?: return null
-            if (s.keep) runCatching { kept.parentFile?.mkdirs(); kept.writeBytes(bytes) }
             return bytes
         }
         if (!online) return null
@@ -128,11 +127,17 @@ object Tiles {
     }
 
     fun keptBytes(c: Context, id: String? = null): Long {
-        val root = if (id == null) File(c.filesDir, "tiles") else keptDir(c, id)
+        val layer = id?.let { Sources.byId(it)?.wmtsLayer }
+        val root = when {
+            id == null -> File(c.filesDir, "tiles")
+            layer != null -> File(File(File(c.filesDir, "tiles"), "wmts"), layer)
+            else -> keptDir(c, id)
+        }
         return root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
     fun forget(c: Context, id: String) {
         keptDir(c, id).deleteRecursively()
+        Sources.byId(id)?.wmtsLayer?.let { File(File(File(c.filesDir, "tiles"), "wmts"), it).deleteRecursively() }
     }
 }

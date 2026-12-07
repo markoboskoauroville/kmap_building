@@ -268,7 +268,7 @@ class MainActivity : ComponentActivity() {
                         val zz = (canvas?.zoom() ?: z).coerceIn(s.minZoom, s.maxZoom)
                         val xx = Geo.tileX(lon, zz); val yy = Geo.tileY(lat, zz)
                         Tiles.isPackedAt(s, zz, xx, yy) ||
-                            java.io.File(Tiles.keptDir(this@MainActivity, s.id), "$zz/$xx/$yy").exists() ||
+                            (s.kind != Source.Kind.WMTS3765 && java.io.File(Tiles.keptDir(this@MainActivity, s.id), "$zz/$xx/$yy").exists()) ||
                             (s.kind == Source.Kind.WMTS3765 && Wmts.keptAt(s.wmtsLayer ?: "", lat, lon, zz,
                                 java.io.File(java.io.File(filesDir, "tiles"), "wmts")))
                     }
