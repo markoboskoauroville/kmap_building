@@ -101,7 +101,8 @@ fun Screen(a: MainActivity) {
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 (if (paused) "Paused · " else "Recording · ") +
-                                    "${Geo.formatDistance(stats.distanceM)} · ${Geo.formatDuration(stats.durationMs)}",
+                                    "${Geo.formatDistance(stats.distanceM)} · ${Geo.formatDuration(stats.durationMs)}" +
+                                    motion(fix, a.feet.value),
                                 color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
                             )
                             Small(if (paused) "Go on" else "Pause") { a.pauseOrResume() }
@@ -109,6 +110,7 @@ fun Screen(a: MainActivity) {
                         }
                     }
                 }
+                if (a.statusOn.value) StatusLine(a, fix)
                 Attribution(a)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Key("Maps", Modifier.weight(1f)) { sheet = if (sheet == Sheet.MAPS) Sheet.NONE else Sheet.MAPS }
@@ -229,6 +231,15 @@ private fun MapsSheet(a: MainActivity) {
     Toggle("State cadastre (online)", "The state's parcel layer anywhere in Croatia", a.overlayOn("cadastre")) { a.setOverlay("cadastre", it) }
     Toggle("Sea marks (OpenSeaMap)", "Buoys, lights, harbours. Online only.", a.overlayOn("seamarks")) { a.setOverlay("seamarks", it) }
 
+    Head("Position line")
+    Toggle("Position line", "Over the keys: where you are, how high above the sea, how sure. Tap it for another way of " +
+        "writing the place, hold it to copy.", a.statusOn.value) { a.setStatusOn(it) }
+    Pick("Metres", "heights and accuracy in m", "", !a.feet.value) { a.setFeet(false) }
+    Pick("Feet", "heights and accuracy in ft", "", a.feet.value) { a.setFeet(true) }
+    Pick("Coordinates: decimal degrees", "WGS84, as GPS and Google write them", "", a.coordFormat.value == Coords.Format.DECIMAL) { a.setFormat(Coords.Format.DECIMAL) }
+    Pick("Coordinates: degrees, minutes, seconds", "WGS84", "", a.coordFormat.value == Coords.Format.DMS) { a.setFormat(Coords.Format.DMS) }
+    Pick("Coordinates: HTRS96/TM", "the Croatian grid, east and north in metres (as the cadastre)", "", a.coordFormat.value == Coords.Format.HTRS) { a.setFormat(Coords.Format.HTRS) }
+
     Head("Base map")
     Sources.BASES.forEach { s ->
         val chosen = a.baseId.value == s.id
@@ -290,6 +301,7 @@ private fun WalksSheet(a: MainActivity, close: () -> Unit) {
                 val land = a.land.value
                 val crossed = remember(pts, land) { LandMath.crossed(land, pts) }
                 Text(LandMath.crossedSummary(land, crossed), color = Ink, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                heights(st, a.feet.value)?.let { Text(it, color = Ink, fontSize = 13.sp) }
                 if (crossed.isNotEmpty()) {
                     Text(crossed.joinToString(", ") { c -> c.number + when (c.cls) { "A" -> " (green)"; "B" -> " (purple)"; "AB" -> " (both)"; else -> "" } },
                         color = Dim, fontSize = 12.sp)
@@ -338,6 +350,7 @@ private fun NameWalk(a: MainActivity, f: java.io.File) {
                     val st = TrackMath.stats(pts)
                     Text("${Geo.formatDistance(st.distanceM)} · ${Geo.formatDuration(st.durationMs)}")
                     Text(LandMath.crossedSummary(a.land.value, LandMath.crossed(a.land.value, pts)), fontSize = 13.sp)
+                    heights(st, a.feet.value)?.let { Text(it, fontSize = 13.sp) }
                 }
                 OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true,
                     placeholder = { Text(Tracks.displayName(f.name)) }, modifier = Modifier.padding(top = 8.dp))
@@ -371,6 +384,8 @@ private fun AboutSheet(a: MainActivity) {
         "Sentinel-2 cloudless by EOX IT Services GmbH, contains modified Copernicus Sentinel data.",
         "EMODnet Bathymetry Consortium.",
         "Google Maps, with your own key (online only).",
+        Elevation.demCredit + " Heights of the ground on the land only; a surface model, so tree tops and roofs are in it.",
+        "Height above the sea: Android's own EGM2008 geoid on Android 14 and newer; " + Elevation.geoidCredit,
         "Map engine: VTM (mapsforge), LGPL-3.0. Walk recorder from Mantra Trail and ARKOD Layer.",
     )).forEach { Text(it, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 3.dp)) }
     Action("Check for an update", "") { AppUpdater.checkAtStart(a) }
@@ -409,6 +424,64 @@ private fun PhotoView(a: MainActivity) {
             Small("Close") { a.photoOpen.value = false }
         }
     }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun StatusLine(a: MainActivity, fix: Fix?) {
+    var now by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) { kotlinx.coroutines.delay(1_000); now = android.os.SystemClock.elapsedRealtime() }
+    }
+    val text = statusText(fix, a.smoothEle.value, a.coordFormat.value, a.feet.value, now)
+    val stale = fix == null || age(fix, now) > 10_000
+    Text(
+        text, color = if (stale) Dim else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(bottom = 4.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xE6000000))
+            .border(1.dp, Line, RoundedCornerShape(10.dp))
+            .combinedClickable(onClick = { a.cycleFormat() }, onLongClick = { a.copy(text) })
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}
+
+private fun age(f: Fix, now: Long): Long = f.elapsedMs?.let { now - it } ?: (System.currentTimeMillis() - f.timeMs)
+
+fun statusText(fix: Fix?, smoothEle: Double?, format: Coords.Format, feet: Boolean, now: Long): String {
+    if (fix == null) return "Waiting for GPS"
+    val parts = mutableListOf(Coords.format(fix.lat, fix.lon, format))
+    fix.accuracyM?.let { parts[0] += " ±" + len(it.toDouble(), feet) }
+    val ele = smoothEle ?: fix.ele
+    if (ele != null) {
+        val v = fix.vAccM?.let { " ±" + len(it.toDouble(), feet, unit = false) } ?: ""
+        val u = if (feet) " ft" else " m"
+        parts += if (fix.datum == Elevation.Datum.ELLIPSOID) "GPS ${len(ele, feet, unit = false)}$v$u above the ellipsoid, not the sea"
+        else "${len(ele, feet, unit = false)}$v$u a.s.l."
+    } else {
+        parts += "no height yet"
+    }
+    Elevation.ground(fix.lat, fix.lon)?.let { parts += "ground ${len(it, feet)}" }
+    val old = age(fix, now)
+    if (old > 10_000) parts += "${old / 1000} s ago"
+    return parts.joinToString(" · ")
+}
+
+private fun len(m: Double, feet: Boolean, unit: Boolean = true): String {
+    val v = if (feet) m / 0.3048 else m
+    return "%.0f".format(java.util.Locale.ROOT, v) + if (unit) (if (feet) " ft" else " m") else ""
+}
+
+private fun motion(f: Fix?, feet: Boolean): String {
+    if (f == null) return ""
+    val sp = f.speedMs?.let { if (feet) "%.1f mph".format(java.util.Locale.ROOT, it * 2.236936) else "%.1f km/h".format(java.util.Locale.ROOT, it * 3.6) }
+    val hd = f.bearingDeg?.takeIf { (f.speedMs ?: 0f) > 0.5f }?.let { "${Geo.cardinal(it.toDouble())} ${it.toInt()}°" }
+    return listOfNotNull(sp, hd).joinToString(" · ", prefix = if (sp != null || hd != null) " · " else "")
+}
+
+private fun heights(st: TrackStats, feet: Boolean): String? {
+    val lo = st.minEle ?: return null
+    val hi = st.maxEle ?: return null
+    return "Up ${len(st.ascentM, feet)} · down ${len(st.descentM, feet)} · from ${len(lo, feet)} to ${len(hi, feet)} a.s.l."
 }
 
 private fun day(ms: Long): String = DateTimeFormatter.ofPattern("d.M.yyyy HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(ms))

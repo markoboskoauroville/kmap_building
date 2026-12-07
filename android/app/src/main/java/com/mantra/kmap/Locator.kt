@@ -18,6 +18,8 @@ import com.google.android.gms.location.Priority
 
 class Locator(private val context: Context) {
 
+    init { Elevation.init(context) }
+
     private val fused: FusedLocationProviderClient =
         LocationServices.getFusedLocationProviderClient(context)
 
@@ -76,11 +78,15 @@ class Locator(private val context: Context) {
         fun toFix(l: Location, satellites: Int?): Fix = Fix(
             lat = l.latitude,
             lon = l.longitude,
-            ele = if (l.hasAltitude()) l.altitude else null,
+            ele = Elevation.of(l)?.first,
             timeMs = l.time,
             accuracyM = if (l.hasAccuracy()) l.accuracy else null,
             speedMs = if (l.hasSpeed()) l.speed else null,
             satellites = satellites,
+            datum = Elevation.of(l)?.second,
+            vAccM = Elevation.verticalAccuracy(l),
+            bearingDeg = if (l.hasBearing()) l.bearing else null,
+            elapsedMs = l.elapsedRealtimeNanos / 1_000_000,
         )
 
         fun verticalAccuracy(l: Location): Float? =

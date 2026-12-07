@@ -37,4 +37,16 @@ class Store(context: Context) {
     var googleKey: String?
         get() = p.getString("googleKey", null)
         set(v) = p.edit().putString("googleKey", v).apply()
+
+    var statusOn: Boolean
+        get() = p.getBoolean("statusOn", true)
+        set(v) = p.edit().putBoolean("statusOn", v).apply()
+
+    var feet: Boolean
+        get() = p.getBoolean("feet", false)
+        set(v) = p.edit().putBoolean("feet", v).apply()
+
+    var coordFormat: Coords.Format
+        get() = runCatching { Coords.Format.valueOf(p.getString("coordFormat", null) ?: "DECIMAL") }.getOrDefault(Coords.Format.DECIMAL)
+        set(v) = p.edit().putString("coordFormat", v.name).apply()
 }

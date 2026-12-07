@@ -1,0 +1,46 @@
+package com.mantra.kmap
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class StatusTest {
+
+    private val now = 1_000_000L
+    private fun fix(ele: Double?, datum: Elevation.Datum? = Elevation.Datum.SEA, ageMs: Long = 0) =
+        Fix(45.32710, 14.44220, ele, 0L, 4f, datum = datum, vAccM = 3f, elapsedMs = now - ageMs)
+
+    @Test fun noFixSaysWaiting() = assertEquals("Waiting for GPS", statusText(null, null, Coords.Format.DECIMAL, false, now))
+
+    @Test fun decimalWithSeaHeight() {
+        val t = statusText(fix(301.4), null, Coords.Format.DECIMAL, false, now)
+        assertEquals("45.32710, 14.44220 ±4 m · 301 ±3 m a.s.l.", t)
+    }
+
+    @Test fun smoothedHeightWins() =
+        assertTrue(statusText(fix(310.0), 300.2, Coords.Format.DECIMAL, false, now).contains("300 ±3 m a.s.l."))
+
+    @Test fun feet() = assertTrue(statusText(fix(300.0), null, Coords.Format.DECIMAL, true, now).contains("984 ±10 ft a.s.l."))
+
+    @Test fun ellipsoidIsSaid() =
+        assertTrue(statusText(fix(346.0, Elevation.Datum.ELLIPSOID), null, Coords.Format.DECIMAL, false, now).contains("above the ellipsoid, not the sea"))
+
+    @Test fun staleShowsAge() = assertTrue(statusText(fix(300.0, ageMs = 23_500), null, Coords.Format.DECIMAL, false, now).endsWith("23 s ago"))
+
+    @Test fun freshHasNoAge() = assertTrue(!statusText(fix(300.0, ageMs = 9_000), null, Coords.Format.DECIMAL, false, now).contains("ago"))
+
+    @Test fun dms() = assertEquals("45°19'37.6\"N 14°26'31.9\"E", Coords.format(45.32710, 14.44220, Coords.Format.DMS))
+
+    @Test fun htrs() {
+        val (e, n) = Coords.htrs(44.036445, 15.228834)
+        assertEquals(398116.94, e, 0.05)
+        assertEquals(4878169.76, n, 0.05)
+        assertEquals("E 338691  N 5022855", Coords.format(45.3271, 14.4422, Coords.Format.HTRS))
+    }
+
+    @Test fun cycleComesBack() {
+        var f = Coords.Format.DECIMAL
+        repeat(3) { f = Coords.next(f) }
+        assertEquals(Coords.Format.DECIMAL, f)
+    }
+}

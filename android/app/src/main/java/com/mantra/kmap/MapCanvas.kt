@@ -172,8 +172,9 @@ class MapCanvas(private val context: Context, private val store: Store) {
                 line.setPoints((ring + ring.first()).map { GeoPoint(it.lat, it.lon) })
                 campLayers.add(glow); campLayers.add(line)
             }
-            val symbol = MarkerSymbol(bitmapOf(Marks.label(context, "⛺  ${camp.title}", 0xFFFFC94D.toInt())), MarkerSymbol.HotspotPlace.CENTER)
-            val item = MarkerItem("camp", "", GeoPoint(camp.at.lat, camp.at.lon)).apply { marker = symbol }
+            val top = camp.rings.flatten().maxByOrNull { it.lat } ?: camp.at
+            val symbol = MarkerSymbol(bitmapOf(Marks.label(context, "⛺  ${camp.title}", 0xFFFFC94D.toInt())), MarkerSymbol.HotspotPlace.BOTTOM_CENTER)
+            val item = MarkerItem("camp", "", GeoPoint(top.lat, top.lon)).apply { marker = symbol }
             campLayers.add(ItemizedLayer(map, mutableListOf<MarkerInterface>(item), symbol, null))
         }
         restack()

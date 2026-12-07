@@ -10,6 +10,10 @@ data class Fix(
     val accuracyM: Float?,
     val speedMs: Float? = null,
     val satellites: Int? = null,
+    val datum: Elevation.Datum? = null,
+    val vAccM: Float? = null,
+    val bearingDeg: Float? = null,
+    val elapsedMs: Long? = null,
 )
 
 enum class Reject { ACCURACY, JUMP, BACKWARDS, DUPLICATE }

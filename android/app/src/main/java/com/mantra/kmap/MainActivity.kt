@@ -42,6 +42,12 @@ class MainActivity : ComponentActivity() {
     val tick = mutableIntStateOf(0)
     val finishedWalk = mutableStateOf<File?>(null)
     val photoOpen = mutableStateOf(false)
+    val statusOn = mutableStateOf(true)
+    val feet = mutableStateOf(false)
+    val coordFormat = mutableStateOf(Coords.Format.DECIMAL)
+    val smoothEle = mutableStateOf<Double?>(null)
+    private var smoothAt = 0L
+    private var smoothDatum: Elevation.Datum? = null
     private var downloadJob: Job? = null
     private var pendingRecord = false
 
@@ -81,6 +87,10 @@ class MainActivity : ComponentActivity() {
         overlayIds.value = store.overlays
         hidden.value = store.hiddenWalks
         hasKey.value = !store.googleKey.isNullOrEmpty()
+        statusOn.value = store.statusOn
+        feet.value = store.feet
+        coordFormat.value = store.coordFormat
+        Elevation.init(applicationContext)
         val c = MapCanvas(this, store)
         canvas = c
         c.onTap = { lat, lon ->
@@ -115,8 +125,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onFix(f: Fix?) {
+        smooth(f)
         canvas?.drawPosition(f)
         if (f != null && (follow.value || Trail.isRecording() && store.follow)) canvas?.centreOn(f)
+    }
+
+    private fun smooth(f: Fix?) {
+        val e = f?.ele ?: run { if (f != null) smoothEle.value = null; return }
+        val t = f.elapsedMs ?: android.os.SystemClock.elapsedRealtime()
+        val s = smoothEle.value
+        smoothEle.value = if (s == null || f.datum != smoothDatum || t - smoothAt > 30_000) e else s + 0.3 * (e - s)
+        smoothAt = t
+        smoothDatum = f.datum
+    }
+
+    fun setStatusOn(on: Boolean) { statusOn.value = on; store.statusOn = on }
+    fun setFeet(on: Boolean) { feet.value = on; store.feet = on }
+    fun setFormat(f: Coords.Format) { coordFormat.value = f; store.coordFormat = f }
+    fun cycleFormat() { coordFormat.value = Coords.next(coordFormat.value); store.coordFormat = coordFormat.value }
+
+    fun copy(text: String) {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Position", text))
+        if (Build.VERSION.SDK_INT < 33) say("Copied: $text")
     }
 
     fun say(text: String?) {
@@ -360,6 +391,7 @@ class MainActivity : ComponentActivity() {
             tiles.forEachIndexed { i, (z, x, y) ->
                 if (Tiles.get(s, z, x, y, online = true) != null) got++ else failed++
                 download.value = "${s.name}: ${i + 1} of ${tiles.size}"
+                if ((i + 1) % 10 == 0) withContext(Dispatchers.Main) { tick.intValue++ }
                 delay(60)
             }
             download.value = null
