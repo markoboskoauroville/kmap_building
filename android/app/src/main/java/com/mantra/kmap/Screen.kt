@@ -1,0 +1,483 @@
+package com.mantra.kmap
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val Ink = Color(0xFFF2F2F2)
+private val Dim = Color(0xFFA0A4AE)
+private val Panel = Color(0xEE111317)
+private val Line = Color(0xFF2A2E36)
+private val Amber = Color(0xFFFFC94D)
+private val Rec = Color(0xFFFF3B30)
+
+private enum class Sheet { NONE, MAPS, WALKS, ABOUT }
+
+@Composable
+fun Screen(a: MainActivity) {
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        var sheet by remember { mutableStateOf(Sheet.NONE) }
+        val fix by Trail.fix.collectAsState()
+        val recordingSince by Trail.recordingSince.collectAsState()
+        val paused by Trail.paused.collectAsState()
+        val stats by Trail.stats.collectAsState()
+        val land = a.land.value
+
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            a.canvas?.let { c -> AndroidView(factory = { c.view }, modifier = Modifier.fillMaxSize()) }
+
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
+                val standing = LandMath.standing(land, fix)
+                Banner(land, standing)
+                a.tapped.value?.let { p -> ParcelCard(land, p) { a.tapped.value = null } }
+                if (a.tappedNone.value) {
+                    Card { Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("No parcel of the map here", color = Ink, modifier = Modifier.weight(1f))
+                        Small("Close") { a.tappedNone.value = false }
+                    } }
+                }
+                a.note.value?.let { Card { Text(it, color = Ink, fontSize = 14.sp) } }
+                a.download.value?.let { Card { Text(it, color = Amber, fontSize = 13.sp) } }
+
+                Spacer(Modifier.weight(1f))
+
+                if (recordingSince != null) {
+                    Card {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(if (paused) Amber else Rec))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                (if (paused) "Paused · " else "Recording · ") +
+                                    "${Geo.formatDistance(stats.distanceM)} · ${Geo.formatDuration(stats.durationMs)}",
+                                color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                            )
+                            Small(if (paused) "Go on" else "Pause") { a.pauseOrResume() }
+                            Small("Stop") { a.stopRecording() }
+                        }
+                    }
+                }
+                Attribution(a)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Key("Maps", Modifier.weight(1f)) { sheet = if (sheet == Sheet.MAPS) Sheet.NONE else Sheet.MAPS }
+                    Key(if (a.follow.value) "Me ●" else "Me", Modifier.weight(1f), onLong = { a.follow.value = !a.follow.value }) { a.centreOnMe() }
+                    Key("Land", Modifier.weight(1f)) { a.goToLand() }
+                    if (recordingSince == null) Key("● Record", Modifier.weight(1.3f), colour = Rec) { a.startRecording() }
+                    Key("Walks", Modifier.weight(1f)) { sheet = if (sheet == Sheet.WALKS) Sheet.NONE else Sheet.WALKS }
+                }
+            }
+            Column(Modifier.align(Alignment.CenterEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(end = 12.dp)) {
+                Round("+") { a.canvas?.zoomIn() }
+                Spacer(Modifier.height(8.dp))
+                Round("−") { a.canvas?.zoomOut() }
+                Spacer(Modifier.height(8.dp))
+                Round("N") { a.canvas?.northUp() }
+            }
+
+            BackHandler(enabled = sheet != Sheet.NONE && !a.photoOpen.value) { sheet = Sheet.NONE }
+            when (sheet) {
+                Sheet.MAPS -> SheetFrame("Maps", a, onClose = { sheet = Sheet.NONE }, onAbout = { sheet = Sheet.ABOUT }) { MapsSheet(a) }
+                Sheet.WALKS -> SheetFrame("Walks", a, onClose = { sheet = Sheet.NONE }, onAbout = { sheet = Sheet.ABOUT }) { WalksSheet(a) { sheet = Sheet.NONE } }
+                Sheet.ABOUT -> SheetFrame("About", a, onClose = { sheet = Sheet.NONE }, onAbout = {}) { AboutSheet(a) }
+                Sheet.NONE -> Unit
+            }
+            a.finishedWalk.value?.let { f -> NameWalk(a, f) }
+            if (a.photoOpen.value) PhotoView(a)
+        }
+    }
+}
+
+@Composable
+private fun Banner(land: Land, s: Standing) {
+    val cls = s.parcel?.cls.orEmpty()
+    val bg = when {
+        s.kind == Standing.Kind.ON_PARTNER && cls == "B" -> Color(0xEE4A1670)
+        s.kind == Standing.Kind.ON_PARTNER -> Color(0xEE10501A)
+        else -> Panel
+    }
+    val edge = when {
+        s.kind == Standing.Kind.ON_PARTNER && cls == "B" -> Color(0xFFC04DFF)
+        s.kind == Standing.Kind.ON_PARTNER -> Color(0xFF39FF14)
+        else -> Line
+    }
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg)
+            .border(1.5.dp, edge, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(LandMath.sentence(land, s), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ParcelCard(land: Land, p: Parcel, onClose: () -> Unit) {
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Parcel ${p.number}", color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                val what = when {
+                    !p.partner -> "Not partner land"
+                    p.claim -> "${land.label(p.cls)} · family claim, to be settled"
+                    p.whole -> land.label(p.cls)
+                    else -> "${land.label(p.cls)} · a share"
+                }
+                Text("$what · ${p.areaM2} m²" + if (land.camp?.parcel == p.number) " · camping week" else "", color = Dim, fontSize = 13.sp)
+            }
+            Small("Close", onClose)
+        }
+    }
+}
+
+@Composable
+private fun Attribution(a: MainActivity) {
+    val base = Sources.byId(a.baseId.value)
+    val parts = listOfNotNull(base?.attribution?.takeIf { it.isNotEmpty() }) +
+        listOf("photo", "cadastre", "lines", "seamarks").filter { a.overlayOn(it) && a.available(it) }
+            .mapNotNull { id -> (if (id == "photo") a.land.value.photoCredit else Sources.byId(id)?.attribution)?.takeIf { s -> s.isNotEmpty() } }
+    if (parts.isNotEmpty()) {
+        Text(
+            parts.distinct().joinToString(" · "), color = Color(0xCCFFFFFF), fontSize = 10.sp, maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x88000000))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun SheetFrame(title: String, a: MainActivity, onClose: () -> Unit, onAbout: () -> Unit, body: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color(0x66000000)).clickable(onClick = onClose)) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 620.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(Color(0xFF0E1014))
+                .pointerInput(Unit) { detectTapGestures { } }.padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("v${BuildConfig.VERSION_NAME}", color = Dim, fontSize = 13.sp, modifier = Modifier.clickable { a.openReleases() }.padding(8.dp))
+                if (title != "About") Small("About", onAbout)
+                Small("Close", onClose)
+            }
+            Column(Modifier.verticalScroll(rememberScrollState())) { body() }
+        }
+    }
+}
+
+@Composable
+private fun MapsSheet(a: MainActivity) {
+    val land = a.land.value
+    @Suppress("UNUSED_VARIABLE") val t = a.tick.intValue
+    Head("On the map")
+    Toggle("Partner land (laser)", "${land.label("A")} green · ${land.label("B")} purple · dashed = a share", a.overlayOn("laser")) { a.setOverlay("laser", it) }
+    Toggle("Parcel lines and numbers", "Cadastral parcels round the land (DGU)", a.overlayOn("lines")) { a.setOverlay("lines", it) }
+    Toggle("Camping, August 2027", land.camp?.let { "${it.parcel}: ${it.note}" } ?: "", a.overlayOn("camp")) { a.setOverlay("camp", it) }
+    Toggle("Village plan v2 (a vision)", "Rings, pyramid, temples, houses, bunje, Long Table, Sound Temple, granary. Nothing is built.", a.overlayOn("plan")) { a.setOverlay("plan", it) }
+    if (a.available("photo")) Toggle(land.photoTitle, land.photoNote, a.overlayOn("photo")) { a.setOverlay("photo", it) }
+    if (land.photoFile.isNotEmpty()) Action(land.photoTitle, land.photoNote) { a.photoOpen.value = true }
+    Toggle("State cadastre (online)", "The state's parcel layer anywhere in Croatia", a.overlayOn("cadastre")) { a.setOverlay("cadastre", it) }
+    Toggle("Sea marks (OpenSeaMap)", "Buoys, lights, harbours. Online only.", a.overlayOn("seamarks")) { a.setOverlay("seamarks", it) }
+
+    Head("Base map")
+    Sources.BASES.forEach { s ->
+        val chosen = a.baseId.value == s.id
+        val extra = when {
+            s.needsKey && !a.hasKey.value -> " · needs your Google key"
+            s.kind == Source.Kind.VECTOR_FILE && !MapDownload.isPresent(a) -> " · not downloaded yet"
+            else -> ""
+        }
+        Pick(s.name, s.offlineWord + extra, s.note, chosen) { a.chooseBase(s) }
+    }
+
+    Head("Offline")
+    val base = Sources.byId(a.baseId.value)
+    if (base != null && base.keep) {
+        Action("Download this area · ${base.name}", "What is on the screen, this zoom and two closer. Kept: ${mb(Tiles.keptBytes(a, base.id))}") { a.downloadArea(base) }
+        Action("Forget downloaded ${base.name}", "") { Tiles.forget(a, base.id); a.tick.intValue++ }
+    } else {
+        Text("The land and the village are packed in the app (DGU aerial, HOK, TK25, parcels, laser, plan). " +
+            "The chosen map ${base?.let { "(" + it.name + ") " } ?: ""}cannot be kept on the phone by its terms.", color = Dim, fontSize = 13.sp,
+            modifier = Modifier.padding(vertical = 6.dp))
+    }
+    Action(
+        if (MapDownload.isPresent(a)) "Offline map of Croatia: on the phone (${mb(MapDownload.sizeOnDisk(a))})" else "Download the offline map of Croatia (${OfflineMap.LABEL})",
+        "OpenStreetMap data for every road and path, no signal needed afterwards",
+    ) { if (!MapDownload.isPresent(a)) a.downloadCroatia() }
+
+    Head("Google")
+    Action(if (a.hasKey.value) "Google key: kept on this phone · pick another file" else "Google key: pick the text file with it",
+        "Online only. Your own key, never in the app. Map and terrain work in the EU; satellite does not.") { a.pickKey() }
+    Action("Open in Google Earth", "The partner land, the plan, the camp and the shown walks as a KML file") { a.openInEarth() }
+    Action("Save or send the KML file", "") { a.shareKml() }
+}
+
+private fun mb(b: Long): String = if (b < 1_000_000) "${b / 1000} kB" else "${b / 1_000_000} MB"
+
+@Composable
+private fun WalksSheet(a: MainActivity, close: () -> Unit) {
+    val list = a.walks.value
+    if (list.isEmpty()) {
+        Text("No walks yet. Press Record, walk, press Stop: the walk is kept here.", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(vertical = 12.dp))
+    }
+    var open by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<Tracks.TrackFile?>(null) }
+    var deleting by remember { mutableStateOf<Tracks.TrackFile?>(null) }
+    list.forEach { t ->
+        val pts = remember(t.file.absolutePath, t.modifiedMs) { a.pointsOf(t) }
+        val st = remember(pts) { TrackMath.stats(pts) }
+        val shown = t.file.name !in a.hidden.value
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF171A20))
+            .clickable { open = if (open == t.file.name) null else t.file.name }.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t.name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("${Geo.formatDistance(st.distanceM)} · ${Geo.formatDuration(st.durationMs)} · ${day(t.modifiedMs)}", color = Dim, fontSize = 13.sp)
+                }
+                Switch(checked = shown, onCheckedChange = { a.setWalkShown(t, it) }, colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF2E7D32)))
+            }
+            if (open == t.file.name) {
+                val land = a.land.value
+                val crossed = remember(pts, land) { LandMath.crossed(land, pts) }
+                Text(LandMath.crossedSummary(land, crossed), color = Ink, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                if (crossed.isNotEmpty()) {
+                    Text(crossed.joinToString(", ") { c -> c.number + when (c.cls) { "A" -> " (green)"; "B" -> " (purple)"; "AB" -> " (both)"; else -> "" } },
+                        color = Dim, fontSize = 12.sp)
+                }
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Small("Show") { a.showWalk(t); close() }
+                    Small("Rename") { renaming = t }
+                    Small("GPX") { a.shareWalk(t) }
+                    Small("Delete") { deleting = t }
+                }
+            }
+        }
+    }
+    renaming?.let { t ->
+        var name by remember(t.file.name) { mutableStateOf(if (Tracks.isDefaultName(t.name)) "" else t.name) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename the walk") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, placeholder = { Text(t.name) }) },
+            confirmButton = { TextButton(onClick = { if (name.isNotBlank()) a.renameWalk(t, name); renaming = null }) { Text("Rename") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+        )
+    }
+    deleting?.let { t ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete ${t.name}?") },
+            text = { Text("The walk is gone from this phone. Export it as GPX first if you want to keep it.") },
+            confirmButton = { TextButton(onClick = { a.deleteWalk(t); deleting = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Keep") } },
+        )
+    }
+}
+
+@Composable
+private fun NameWalk(a: MainActivity, f: java.io.File) {
+    var name by remember(f.name) { mutableStateOf("") }
+    val t = a.walks.value.firstOrNull { it.file.name == f.name }
+    AlertDialog(
+        onDismissRequest = { a.finishedWalk.value = null },
+        title = { Text("Walk saved") },
+        text = {
+            Column {
+                t?.let { w ->
+                    val pts = a.pointsOf(w)
+                    val st = TrackMath.stats(pts)
+                    Text("${Geo.formatDistance(st.distanceM)} · ${Geo.formatDuration(st.durationMs)}")
+                    Text(LandMath.crossedSummary(a.land.value, LandMath.crossed(a.land.value, pts)), fontSize = 13.sp)
+                }
+                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true,
+                    placeholder = { Text(Tracks.displayName(f.name)) }, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isNotBlank() && t != null) a.renameWalk(t, name)
+                a.finishedWalk.value = null
+            }) { Text(if (name.isBlank()) "Keep the name" else "Save the name") }
+        },
+    )
+}
+
+@Composable
+private fun AboutSheet(a: MainActivity) {
+    val land = a.land.value
+    Text(
+        "${land.title}: where our land is, where we are and where we walk. " +
+            "Green = ${land.label("A")}, purple = ${land.label("B")}; solid = the whole parcel, dashed = a share or a family claim. " +
+            "This is a plan, nothing is built: the village plan is a vision, and the app shows our land, it does not say what is permitted on it.",
+        color = Ink, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp),
+    )
+    if (land.greenM2 > 0) Text("Inside the plan land: green ${land.greenM2} m², purple ${land.purpleM2} m² (weighted by share).", color = Dim, fontSize = 13.sp)
+    Head("Credits")
+    (land.credits + listOf(
+        "Aerial, HOK 1:5 000, TK25 1:25 000, cadastral parcels: Državna geodetska uprava (DGU), Open Licence of the Republic of Croatia; the land tiles from the DGU WMTS, reprojected for this app.",
+        "OpenStreetMap: © OpenStreetMap contributors (ODbL); offline map of Croatia by mapsforge.",
+        "OpenTopoMap: © OpenTopoMap (CC-BY-SA), SRTM. OpenSeaMap sea marks.",
+        "Esri World Imagery: Esri, Vantor, Earthstar Geographics, and the GIS User Community.",
+        "Sentinel-2 cloudless by EOX IT Services GmbH, contains modified Copernicus Sentinel data.",
+        "EMODnet Bathymetry Consortium.",
+        "Google Maps, with your own key (online only).",
+        "Map engine: VTM (mapsforge), LGPL-3.0. Walk recorder from Mantra Trail and ARKOD Layer.",
+    )).forEach { Text(it, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 3.dp)) }
+    Action("Check for an update", "") { AppUpdater.checkAtStart(a) }
+    Text("© 2026 Mantra Productions", color = Dim, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
+}
+
+@Composable
+private fun PhotoView(a: MainActivity) {
+    val land = a.land.value
+    val bmp = remember(land.photoFile) {
+        runCatching { a.assets.open(land.photoFile).use { android.graphics.BitmapFactory.decodeStream(it) } }.getOrNull()
+    }
+    BackHandler { a.photoOpen.value = false }
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    Box(Modifier.fillMaxSize().background(Color.Black)
+        .pointerInput(Unit) {
+            detectTransformGestures { _, pan, zoom, _ ->
+                scale = (scale * zoom).coerceIn(1f, 8f)
+                offset = if (scale == 1f) androidx.compose.ui.geometry.Offset.Zero else offset + pan
+            }
+        }) {
+        if (bmp != null) {
+            androidx.compose.foundation.Image(
+                bitmap = bmp.asImageBitmap(), contentDescription = land.photoTitle,
+                modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
+            )
+        } else {
+            Text("The photo is not in this build", color = Ink, modifier = Modifier.align(Alignment.Center))
+        }
+        Column(Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
+            Text(land.photoCredit, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(land.photoNote, color = Dim, fontSize = 12.sp)
+        }
+        Box(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
+            Small("Close") { a.photoOpen.value = false }
+        }
+    }
+}
+
+private fun day(ms: Long): String = DateTimeFormatter.ofPattern("d.M.yyyy HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(ms))
+
+@Composable
+private fun Card(content: @Composable () -> Unit) {
+    Box(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal = 12.dp, vertical = 8.dp)) { content() }
+}
+
+@Composable
+private fun Head(text: String) {
+    Text(text.uppercase(), color = Amber, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
+}
+
+@Composable
+private fun Toggle(title: String, under: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Ink, fontSize = 15.sp)
+            if (under.isNotEmpty()) Text(under, color = Dim, fontSize = 12.sp)
+        }
+        Switch(checked = on, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF2E7D32)))
+    }
+}
+
+@Composable
+private fun Pick(title: String, word: String, note: String, chosen: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (chosen) Color(0xFF1D2A1F) else Color.Transparent)
+        .clickable(onClick = onClick).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(14.dp).clip(CircleShape).background(if (chosen) Color(0xFF39FF14) else Line))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Ink, fontSize = 15.sp)
+            Text(word, color = Amber, fontSize = 12.sp)
+            if (chosen && note.isNotEmpty()) Text(note, color = Dim, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun Action(title: String, under: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, Line, RoundedCornerShape(10.dp))
+        .clickable(onClick = onClick).padding(10.dp)) {
+        Text(title, color = Ink, fontSize = 15.sp)
+        if (under.isNotEmpty()) Text(under, color = Dim, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun Small(text: String, onClick: () -> Unit) {
+    Text(text, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF252A33)).clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp))
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun Key(text: String, modifier: Modifier = Modifier, colour: Color = Ink, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    Box(
+        modifier.height(52.dp).clip(RoundedCornerShape(14.dp)).background(Panel).border(1.dp, Line, RoundedCornerShape(14.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLong),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = colour, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+}
+
+@Composable
+private fun Round(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(46.dp).clip(CircleShape).background(Panel).border(1.dp, Line, CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+}

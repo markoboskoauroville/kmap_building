@@ -1,0 +1,407 @@
+package com.mantra.kmap
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+
+    lateinit var store: Store
+    private lateinit var locator: Locator
+    var canvas: MapCanvas? = null
+
+    val land = mutableStateOf(Land.EMPTY)
+    val baseId = mutableStateOf(Sources.FIRST_BASE.id)
+    val overlayIds = mutableStateOf(Sources.FIRST_OVERLAYS)
+    val note = mutableStateOf<String?>(null)
+    val tapped = mutableStateOf<Parcel?>(null)
+    val tappedNone = mutableStateOf(false)
+    val walks = mutableStateOf<List<Tracks.TrackFile>>(emptyList())
+    val hidden = mutableStateOf<Set<String>>(emptySet())
+    val download = mutableStateOf<String?>(null)
+    val follow = mutableStateOf(false)
+    val hasKey = mutableStateOf(false)
+    val tick = mutableIntStateOf(0)
+    val finishedWalk = mutableStateOf<File?>(null)
+    val photoOpen = mutableStateOf(false)
+    private var downloadJob: Job? = null
+    private var pendingRecord = false
+
+    private val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted[Manifest.permission.ACCESS_FINE_LOCATION] == true || granted[Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
+            locator.start()
+            if (pendingRecord) startRecording()
+        } else {
+            say("Without location the app cannot show where you are, or record a walk")
+        }
+        pendingRecord = false
+    }
+
+    private val pickKeyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        val found = Keys.parse(text.orEmpty()).firstOrNull { it.provider == Keys.Provider.GOOGLE }
+        if (found == null) {
+            say("There is no Google key in that file (Google keys start with AIza)")
+        } else {
+            store.googleKey = found.key
+            GoogleTiles.forget()
+            hasKey.value = true
+            say("Google key kept on this phone. Choose a Google map.")
+            Sources.byId(baseId.value)?.let { if (it.kind == Source.Kind.GOOGLE) chooseBase(it) }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        store = Store(this)
+        Tiles.context = applicationContext
+        GoogleTiles.context = applicationContext
+        locator = Locator(this)
+        baseId.value = store.base
+        overlayIds.value = store.overlays
+        hidden.value = store.hiddenWalks
+        hasKey.value = !store.googleKey.isNullOrEmpty()
+        val c = MapCanvas(this, store)
+        canvas = c
+        c.onTap = { lat, lon ->
+            val p = land.value.parcelAt(lat, lon)
+            tapped.value = p
+            tappedNone.value = p == null
+        }
+        setContent { Screen(this) }
+
+        lifecycleScope.launch {
+            val l = withContext(Dispatchers.IO) {
+                runCatching { Land.parse(assets.open("land.json").bufferedReader().use { it.readText() }) }.getOrNull()
+            }
+            if (l == null) say("The land data is not in this build") else land.value = l
+            applyLayers()
+            refreshWalks()
+        }
+        lifecycleScope.launch { Trail.fix.collect { f -> onFix(f) } }
+        lifecycleScope.launch { Trail.line.collect { pts -> canvas?.drawRecording(pts) } }
+        lifecycleScope.launch {
+            Trail.justFinished.collect { f ->
+                if (f != null) {
+                    Trail.dealtWith()
+                    refreshWalks()
+                    finishedWalk.value = f
+                }
+            }
+        }
+        lifecycleScope.launch { Trail.note.collect { n -> if (n != null) { say(n); Trail.say(null) } } }
+        askForLocation()
+        AppUpdater.checkAtStart(this)
+    }
+
+    private fun onFix(f: Fix?) {
+        canvas?.drawPosition(f)
+        if (f != null && (follow.value || Trail.isRecording() && store.follow)) canvas?.centreOn(f)
+    }
+
+    fun say(text: String?) {
+        note.value = text
+        if (text != null) lifecycleScope.launch {
+            delay(5_000)
+            if (note.value == text) note.value = null
+        }
+    }
+
+    private fun hasLocation(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun askForLocation() {
+        if (hasLocation()) {
+            locator.start()
+            return
+        }
+        val wanted = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+        askLocation.launch(wanted.toTypedArray())
+    }
+
+    fun overlayOn(id: String): Boolean = id in overlayIds.value
+
+    fun setOverlay(id: String, on: Boolean) {
+        overlayIds.value = if (on) overlayIds.value + id else overlayIds.value - id
+        store.overlays = overlayIds.value
+        applyOverlays()
+    }
+
+    fun chooseBase(s: Source) {
+        baseId.value = s.id
+        store.base = s.id
+        applyBase()
+    }
+
+    private fun applyLayers() {
+        applyBase()
+        applyOverlays()
+    }
+
+    private fun applyBase() {
+        val s = Sources.byId(baseId.value) ?: Sources.FIRST_BASE
+        val c = canvas ?: return
+        if (s.kind == Source.Kind.GOOGLE) {
+            val key = store.googleKey
+            if (key.isNullOrEmpty()) {
+                c.setBase(Sources.byId("none")!!)
+                say("Google needs your own key: pick the text file with it (Maps, Google key)")
+                return
+            }
+            lifecycleScope.launch {
+                val r = GoogleTiles.session(s.googleType ?: "roadmap", s.googleRoads, key)
+                if (r.token == null) {
+                    say(r.problem)
+                    c.setBase(Sources.byId("none")!!)
+                } else {
+                    Tiles.googleSession = r.token
+                    Tiles.googleKey = key
+                    c.setBase(s)?.let { say(it) }
+                }
+            }
+            return
+        }
+        c.setBase(s)?.let { say(it) }
+    }
+
+    private fun applyOverlays() {
+        val c = canvas ?: return
+        val order = listOf("photo", "cadastre", "lines", "plan", "laser", "seamarks")
+        c.setOverlays(order.filter { overlayOn(it) && available(it) }.mapNotNull { Sources.byId(it) })
+        c.setCamp(land.value.camp, overlayOn("camp"))
+        drawWalks()
+    }
+
+    fun available(id: String): Boolean {
+        val s = Sources.byId(id) ?: return id == "camp"
+        return s.bundle == null || s.url != null || Tiles.isPacked(s.bundle)
+    }
+
+    fun pickKey() = pickKeyFile.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
+
+    fun centreOnMe() {
+        val f = Trail.fix.value
+        if (f == null) {
+            say(if (hasLocation()) "Waiting for GPS" else "Location is off for this app")
+            if (!hasLocation()) askForLocation()
+            return
+        }
+        canvas?.centreOn(f)
+    }
+
+    fun goToLand() {
+        val l = land.value
+        canvas?.goTo(l.home.lat, l.home.lon, l.homeZoom)
+    }
+
+    fun startRecording() {
+        if (!hasLocation()) {
+            pendingRecord = true
+            askForLocation()
+            return
+        }
+        TrailService.start(this, TrailService.defaultName())
+        store.follow = true
+        say("Recording. It goes on with the screen off; the notification stops it too.")
+    }
+
+    fun pauseOrResume() {
+        TrailService.send(this, if (Trail.paused.value) TrailService.ACTION_RESUME else TrailService.ACTION_PAUSE)
+    }
+
+    fun stopRecording() = TrailService.send(this, TrailService.ACTION_STOP)
+
+    fun walksDir(): File = File(filesDir, "tracks").apply { mkdirs() }
+
+    fun refreshWalks() {
+        val now = TrailService.currentFile
+        walks.value = Tracks.list(walksDir()).filter { it.file.absolutePath != now?.absolutePath }
+        drawWalks()
+    }
+
+    private val palette = listOf(0xFFFF3B30, 0xFF22D3EE, 0xFFFFD60A, 0xFFFF9F0A, 0xFF5AC8FA, 0xFFFF2D55)
+
+    private val pointsCache = HashMap<String, Pair<Long, List<Fix>>>()
+
+    fun pointsOf(t: Tracks.TrackFile): List<Fix> {
+        val key = t.file.absolutePath
+        pointsCache[key]?.let { if (it.first == t.modifiedMs) return it.second }
+        val pts = runCatching { GpxRead.points(t.file.readText()) }.getOrDefault(emptyList())
+        pointsCache[key] = t.modifiedMs to pts
+        return pts
+    }
+
+    private fun drawWalks() {
+        val shown = walks.value.filter { it.file.name !in hidden.value }
+        lifecycleScope.launch {
+            val lines = withContext(Dispatchers.IO) {
+                shown.mapIndexed { i, t -> pointsOf(t) to palette[i % palette.size].toInt() }
+            }
+            canvas?.setWalks(lines)
+        }
+    }
+
+    fun setWalkShown(t: Tracks.TrackFile, show: Boolean) {
+        hidden.value = if (show) hidden.value - t.file.name else hidden.value + t.file.name
+        store.hiddenWalks = hidden.value
+        drawWalks()
+    }
+
+    fun showWalk(t: Tracks.TrackFile) {
+        if (t.file.name in hidden.value) setWalkShown(t, true)
+        val pts = pointsOf(t)
+        if (pts.isNotEmpty()) {
+            val mid = pts[pts.size / 2]
+            canvas?.goTo(mid.lat, mid.lon, 17)
+        }
+    }
+
+    fun renameWalk(t: Tracks.TrackFile, name: String) {
+        val wasHidden = t.file.name in hidden.value
+        val (f, problem) = Tracks.rename(t.file, name)
+        if (f == null) { say(problem); return }
+        if (wasHidden) { hidden.value = hidden.value - t.file.name + f.name; store.hiddenWalks = hidden.value }
+        refreshWalks()
+    }
+
+    fun deleteWalk(t: Tracks.TrackFile) {
+        Tracks.delete(t.file)?.let { say(it); return }
+        hidden.value = hidden.value - t.file.name
+        store.hiddenWalks = hidden.value
+        refreshWalks()
+        say("Walk deleted")
+    }
+
+    fun shareWalk(t: Tracks.TrackFile) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", t.file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/gpx+xml"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, t.name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(send, "Export ${t.name} (GPX)"))
+    }
+
+    private fun writeKml(): File {
+        val shown = walks.value.filter { it.file.name !in hidden.value }.map { it.name to pointsOf(it) }
+        val dir = File(cacheDir, "kml").apply { mkdirs() }
+        val f = File(dir, "${land.value.title}.kml")
+        f.writeText(Kml.build(land.value, shown))
+        return f
+    }
+
+    fun openInEarth() {
+        lifecycleScope.launch {
+            val f = withContext(Dispatchers.IO) { writeKml() }
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.files", f)
+            val earth = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.google-earth.kml+xml")
+                setPackage("com.google.earth")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try {
+                startActivity(earth)
+            } catch (e: Exception) {
+                say("Google Earth is not on this phone: sharing the KML file instead")
+                shareKml(f, uri)
+            }
+        }
+    }
+
+    fun shareKml() {
+        lifecycleScope.launch {
+            val f = withContext(Dispatchers.IO) { writeKml() }
+            shareKml(f, FileProvider.getUriForFile(this@MainActivity, "$packageName.files", f))
+        }
+    }
+
+    private fun shareKml(f: File, uri: Uri) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/vnd.google-earth.kml+xml"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, f.name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(send, "Save or send ${f.name}"))
+    }
+
+    fun downloadArea(s: Source) {
+        if (!s.keep) { say("${s.name} may not be kept on the phone"); return }
+        if (downloadJob?.isActive == true) { downloadJob?.cancel(); download.value = null; return }
+        val box = canvas?.visibleBox() ?: return
+        val z0 = (canvas?.zoom() ?: 16).coerceIn(s.minZoom, s.maxZoom)
+        val tiles = (z0..minOf(z0 + 2, s.maxZoom)).flatMap { Sources.tilesIn(box[0], box[1], box[2], box[3], it) }
+        if (tiles.size > 3000) { say("That is ${tiles.size} tiles: zoom in to a smaller area first"); return }
+        downloadJob = lifecycleScope.launch(Dispatchers.IO) {
+            var got = 0; var failed = 0
+            tiles.forEachIndexed { i, (z, x, y) ->
+                if (Tiles.get(s, z, x, y, online = true) != null) got++ else failed++
+                download.value = "${s.name}: ${i + 1} of ${tiles.size}"
+                delay(60)
+            }
+            download.value = null
+            withContext(Dispatchers.Main) {
+                say("Kept $got tiles of ${s.name}" + if (failed > 0) ", $failed did not come (${Tiles.lastProblem})" else "")
+                tick.intValue++
+            }
+        }
+    }
+
+    fun downloadCroatia() {
+        if (MapDownload.live.value?.running == true) return
+        lifecycleScope.launch {
+            val problem = MapDownload.fetch(this@MainActivity) { p -> download.value = "Croatia map: " + MapDownload.line(p) }
+            download.value = null
+            say(problem ?: "The offline map of Croatia is on the phone")
+            tick.intValue++
+            if (problem == null && baseId.value == "offline") applyBase()
+        }
+    }
+
+    fun openReleases() {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/markoboskoauroville/kmap_building/releases/latest")))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        canvas?.resume()
+        AppUpdater.resume(this)
+        if (::locator.isInitialized && hasLocation()) locator.start()
+        refreshWalks()
+    }
+
+    override fun onPause() {
+        canvas?.remember()
+        canvas?.pause()
+        if (::locator.isInitialized) locator.stop()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        canvas?.destroy()
+        super.onDestroy()
+    }
+}

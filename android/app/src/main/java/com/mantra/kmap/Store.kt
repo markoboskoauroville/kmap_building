@@ -1,0 +1,40 @@
+package com.mantra.kmap
+
+import android.content.Context
+
+class Store(context: Context) {
+
+    private val p = context.getSharedPreferences("kmap", Context.MODE_PRIVATE)
+
+    var lastLat: Double
+        get() = p.getString("lat", null)?.toDoubleOrNull() ?: 44.0370
+        set(v) = p.edit().putString("lat", v.toString()).apply()
+
+    var lastLon: Double
+        get() = p.getString("lon", null)?.toDoubleOrNull() ?: 15.2291
+        set(v) = p.edit().putString("lon", v.toString()).apply()
+
+    var lastZoom: Int
+        get() = p.getInt("zoom", 17)
+        set(v) = p.edit().putInt("zoom", v).apply()
+
+    var base: String
+        get() = p.getString("base", null) ?: Sources.FIRST_BASE.id
+        set(v) = p.edit().putString("base", v).apply()
+
+    var overlays: Set<String>
+        get() = p.getStringSet("overlays", null) ?: Sources.FIRST_OVERLAYS
+        set(v) = p.edit().putStringSet("overlays", HashSet(v)).apply()
+
+    var hiddenWalks: Set<String>
+        get() = p.getStringSet("hiddenWalks", null) ?: emptySet()
+        set(v) = p.edit().putStringSet("hiddenWalks", HashSet(v)).apply()
+
+    var follow: Boolean
+        get() = p.getBoolean("follow", false)
+        set(v) = p.edit().putBoolean("follow", v).apply()
+
+    var googleKey: String?
+        get() = p.getString("googleKey", null)
+        set(v) = p.edit().putString("googleKey", v).apply()
+}

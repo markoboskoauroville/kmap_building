@@ -1,0 +1,79 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Data
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.DATA_REPO }}
+          ssh-key: ${{ secrets.DATA_KEY }}
+          path: data
+          sparse-checkout: bundle
+
+      - name: Put the data in place
+        run: |
+          test -f data/bundle/assets/land.json || { echo "::error::no data"; exit 1; }
+          mkdir -p android/app/src/main/assets
+          cp -R data/bundle/assets/. android/app/src/main/assets/
+          cp data/bundle/bundle.properties android/bundle.properties
+          rm -rf data
+          du -sh android/app/src/main/assets
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+            echo "DEBUG_KEYSTORE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::warning::no keystore secret: this build will not install over an older one"
+          fi
+
+      - name: Version
+        id: v
+        run: echo "n=$(grep '^appVersion=' android/gradle.properties | cut -d= -f2 | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Test and build
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Release v${{ steps.v.outputs.n }}
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ steps.v.outputs.n }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk "app-v$N.apk"
+          if gh release view "v$N" >/dev/null 2>&1; then
+            gh release upload "v$N" "app-v$N.apk" --clobber
+          else
+            gh release create "v$N" "app-v$N.apk" --target "$GITHUB_SHA" --latest --title "v$N" --notes "v$N"
+          fi
+          # keep the two newest releases
+          gh release list --limit 50 --json tagName --jq '.[].tagName' | tail -n +3 | while read t; do gh release delete "$t" --yes --cleanup-tag || true; done
