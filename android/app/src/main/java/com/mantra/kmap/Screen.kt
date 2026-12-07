@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -554,7 +555,7 @@ private fun DocView(a: MainActivity, r: Docs.Ref, s: OwnerSheet, onClose: () -> 
                         color = Color(0xFFFF8A65), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (held is Docs.Held.Original) Small("Share / open with") { a.sharePdf(held.file, "${r.label} ${held.date}") }
                 Small("Get the official one") { a.openPortal(r, s) }
                 Small(if (held is Docs.Held.Original && held.imported) "Import a newer PDF" else "Import PDF") { a.importPdf(r) }

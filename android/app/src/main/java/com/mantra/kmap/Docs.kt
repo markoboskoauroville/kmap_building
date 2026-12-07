@@ -98,8 +98,8 @@ object Docs {
     fun removeImported(c: Context, r: Ref) { val k = docKey(r); File(importDir(c), "$k.pdf").delete(); File(importDir(c), "$k.date").delete() }
 
     fun portalLink(r: Ref, koId: Int): String = when (r.kind) {
-        Kind.PL -> "$PORTAL/search-cad-parcel?cadMunicipalityId=$koId&possessionSheetNumber=${r.key}"
-        Kind.ZK -> "$PORTAL/review-lr-bdc?mainBookId=${r.key.substringBefore('/')}&lrUnitNumber=${r.key.substringAfter('/')}"
+        Kind.PL -> "$PORTAL/public-services/search-cad-parcel?cadMunicipalityId=$koId&possessionSheetNumber=${r.key}"
+        Kind.ZK -> "$PORTAL/public-services/review-lr-bdc?mainBookId=${r.key.substringBefore('/')}&lrUnitNumber=${r.key.substringAfter('/')}"
     }
 
     fun pages(f: File, widthPx: Int): List<Bitmap> = runCatching {
