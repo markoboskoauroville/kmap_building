@@ -86,7 +86,7 @@ object Elevation {
         Build.VERSION.SDK_INT >= 34 && l.hasMslAltitudeAccuracy() -> l.mslAltitudeAccuracyMeters
         l.hasVerticalAccuracy() -> l.verticalAccuracyMeters
         else -> null
-    }
+    }?.takeIf { it >= 0.5f }
 
     fun undulation(lat: Double, lon: Double): Double? {
         platform?.let { p -> if (Geo.distance(p[0], p[1], lat, lon) < 2_000) return p[2] }

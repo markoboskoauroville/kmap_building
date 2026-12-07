@@ -436,7 +436,7 @@ private fun StatusLine(a: MainActivity, fix: Fix?) {
     val text = statusText(fix, a.smoothEle.value, a.coordFormat.value, a.feet.value, now)
     val stale = fix == null || age(fix, now) > 10_000
     Text(
-        text, color = if (stale) Dim else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2,
+        text, color = if (stale) Dim else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(bottom = 4.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xE6000000))
             .border(1.dp, Line, RoundedCornerShape(10.dp))
@@ -450,7 +450,7 @@ private fun age(f: Fix, now: Long): Long = f.elapsedMs?.let { now - it } ?: (Sys
 fun statusText(fix: Fix?, smoothEle: Double?, format: Coords.Format, feet: Boolean, now: Long): String {
     if (fix == null) return "Waiting for GPS"
     val parts = mutableListOf(Coords.format(fix.lat, fix.lon, format))
-    fix.accuracyM?.let { parts[0] += " ±" + len(it.toDouble(), feet) }
+    fix.accuracyM?.takeIf { it > 0f }?.let { parts[0] += " ±" + len(it.toDouble(), feet) }
     val ele = smoothEle ?: fix.ele
     if (ele != null) {
         val v = fix.vAccM?.let { " ±" + len(it.toDouble(), feet, unit = false) } ?: ""

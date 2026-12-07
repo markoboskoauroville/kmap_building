@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
         val e = f?.ele ?: run { if (f != null) smoothEle.value = null; return }
         val t = f.elapsedMs ?: android.os.SystemClock.elapsedRealtime()
         val s = smoothEle.value
-        smoothEle.value = if (s == null || f.datum != smoothDatum || t - smoothAt > 30_000) e else s + 0.3 * (e - s)
+        smoothEle.value = if (s == null || f.datum != smoothDatum || t - smoothAt > 30_000 || Math.abs(e - s) > 30) e else s + 0.3 * (e - s)
         smoothAt = t
         smoothDatum = f.datum
     }
