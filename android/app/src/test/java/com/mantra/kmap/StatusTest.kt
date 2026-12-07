@@ -43,4 +43,19 @@ class StatusTest {
         repeat(3) { f = Coords.next(f) }
         assertEquals(Coords.Format.DECIMAL, f)
     }
+
+    @Test fun whiteTileIsNoMap() {
+        val white = IntArray(256 * 256) { 0xFFFAFAFA.toInt() }
+        assertTrue(Wmts.isWhite(white))
+        val map = IntArray(256 * 256) { i -> if (i < 256 * 200) 0xFF406030.toInt() else 0xFFFFFFFF.toInt() }
+        assertTrue(!Wmts.isWhite(map))
+    }
+
+    @Test fun accuracyGateFollowsTheSetting() {
+        val ok = Fix(44.0, 15.0, null, 0L, 40f)
+        assertEquals(null, TrackRules.reject(null, ok))
+        TrackRules.maxAccuracyM = 20.0
+        assertEquals(Reject.ACCURACY, TrackRules.reject(null, ok))
+        TrackRules.maxAccuracyM = TrackRules.MAX_ACCURACY_M
+    }
 }

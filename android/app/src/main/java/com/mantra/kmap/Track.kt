@@ -22,6 +22,8 @@ object TrackRules {
 
     const val MAX_ACCURACY_M = 50.0
 
+    @Volatile var maxAccuracyM = MAX_ACCURACY_M
+
     const val MAX_SPEED_MS = 12.0
 
     const val MIN_MOVE_M = 2.0
@@ -32,7 +34,7 @@ object TrackRules {
 
     fun reject(previous: Fix?, next: Fix): Reject? {
         val acc = next.accuracyM
-        if (acc == null || acc <= 0f || acc > MAX_ACCURACY_M) return Reject.ACCURACY
+        if (acc == null || acc <= 0f || acc > maxAccuracyM) return Reject.ACCURACY
         if (previous == null) return null
         if (next.timeMs < previous.timeMs) return Reject.BACKWARDS
         val dt = (next.timeMs - previous.timeMs) / 1000.0

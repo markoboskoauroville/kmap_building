@@ -31,8 +31,12 @@ class Store(context: Context) {
         set(v) = p.edit().putStringSet("hiddenWalks", HashSet(v)).apply()
 
     var follow: Boolean
-        get() = p.getBoolean("follow", false)
+        get() = p.getBoolean("follow", true)
         set(v) = p.edit().putBoolean("follow", v).apply()
+
+    var maxAccuracyM: Double
+        get() = p.getFloat("maxAccuracyM", TrackRules.MAX_ACCURACY_M.toFloat()).toDouble()
+        set(v) = p.edit().putFloat("maxAccuracyM", v.toFloat()).apply()
 
     var googleKey: String?
         get() = p.getString("googleKey", null)

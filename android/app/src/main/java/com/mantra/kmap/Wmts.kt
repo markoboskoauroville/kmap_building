@@ -80,10 +80,28 @@ object Wmts {
         val px = IntArray(256 * 256)
         bmp.getPixels(px, 0, 256, 0, 0, 256, 256)
         bmp.recycle()
+        if (isWhite(px)) return null
+        return px
+    }
+
+    fun isWhite(px: IntArray): Boolean {
         var white = 0
         for (p in px) if ((p shr 16 and 0xFF) > 245 && (p shr 8 and 0xFF) > 245 && (p and 0xFF) > 245) white++
-        if (white > px.size * 98 / 100) return null
-        return px
+        return white > px.size * 98 / 100
+    }
+
+    private val keptVerdict = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    fun keptIsMap(f: File): Boolean {
+        if (!f.exists() || f.length() <= 0) return false
+        val key = f.path + ":" + f.length()
+        return keptVerdict.getOrPut(key) {
+            val bmp = runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull() ?: return@getOrPut false
+            val px = IntArray(bmp.width * bmp.height)
+            bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+            bmp.recycle()
+            !isWhite(px)
+        }
     }
 
     fun keptAt(layer: String, lat: Double, lon: Double, z: Int, cacheDir: File): Boolean {
@@ -93,7 +111,7 @@ object Wmts {
         val (e, n) = Coords.htrs(lat, lon)
         val span = 256 * res(level)
         val col = floor((e - E0) / span).toInt(); val row = floor((TOP_N[level] - n) / span).toInt()
-        return File(cacheDir, "$layer/$level/${col}_$row.jpg").let { it.exists() && it.length() > 0 }
+        return keptIsMap(File(cacheDir, "$layer/$level/${col}_$row.jpg"))
     }
 
     val gridTile: ByteArray by lazy {

@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
     val hidden = mutableStateOf<Set<String>>(emptySet())
     val download = mutableStateOf<String?>(null)
     val follow = mutableStateOf(false)
+    val followRec = mutableStateOf(true)          // v10: keep the map on me while recording (Settings)
+    val maxAcc = androidx.compose.runtime.mutableDoubleStateOf(TrackRules.MAX_ACCURACY_M)
     val hasKey = mutableStateOf(false)
     val tick = mutableIntStateOf(0)
     val finishedWalk = mutableStateOf<File?>(null)
@@ -98,6 +100,9 @@ class MainActivity : ComponentActivity() {
         statusOn.value = store.statusOn
         feet.value = store.feet
         coordFormat.value = store.coordFormat
+        followRec.value = store.follow
+        TrackRules.maxAccuracyM = store.maxAccuracyM
+        maxAcc.doubleValue = store.maxAccuracyM
         Elevation.init(applicationContext)
         val c = MapCanvas(this, store)
         canvas = c
@@ -150,6 +155,8 @@ class MainActivity : ComponentActivity() {
     }
 
     fun setStatusOn(on: Boolean) { statusOn.value = on; store.statusOn = on }
+    fun setFollowRec(on: Boolean) { followRec.value = on; store.follow = on }
+    fun setMaxAcc(m: Double) { maxAcc.doubleValue = m; store.maxAccuracyM = m; TrackRules.maxAccuracyM = m }
     fun setFeet(on: Boolean) { feet.value = on; store.feet = on }
     fun setFormat(f: Coords.Format) { coordFormat.value = f; store.coordFormat = f }
     fun cycleFormat() { coordFormat.value = Coords.next(coordFormat.value); store.coordFormat = coordFormat.value }
@@ -348,7 +355,6 @@ class MainActivity : ComponentActivity() {
             return
         }
         TrailService.start(this, TrailService.defaultName())
-        store.follow = true
         say("Recording. It goes on with the screen off; the notification stops it too.")
     }
 
@@ -507,8 +513,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun openReleases() {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/markoboskoauroville/kmap_building/releases/latest")))
+    fun deleteCroatia() {
+        MapDownload.target(this).delete()
+        java.io.File(MapDownload.target(this).parentFile, "${OfflineMap.NAME}.part").delete()
+        tick.intValue++
+        if (baseId.value == "offline") chooseAutomatic()
+        say("The offline map of Croatia is off the phone")
+    }
+
+    fun forgetAllKept() {
+        Sources.ALL.filter { it.keep }.forEach { Tiles.forget(this, it.id) }
+        java.io.File(filesDir, "tiles").deleteRecursively()
+        tick.intValue++
+        recheck()
+        say("Kept map tiles cleared")
     }
 
     override fun onResume() {

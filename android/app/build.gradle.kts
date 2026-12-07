@@ -26,6 +26,7 @@ android {
         versionCode = appVersion
         versionName = appVersion.toString()
         resValue("string", "app_name", appLabel)
+        buildConfigField("String", "BUILD_DATE", "\"" + java.time.LocalDate.now().let { "${it.dayOfMonth}.${it.monthValue}.${it.year}" } + "\"")
         buildConfigField("String", "APP_LABEL", "\"" + appLabel.replace("\"", "") + "\"")
     }
 

@@ -64,7 +64,7 @@ private val Line = Color(0xFF2A2E36)
 private val Amber = Color(0xFFFFC94D)
 private val Rec = Color(0xFFFF3B30)
 
-private enum class Sheet { NONE, MAPS, WALKS, ABOUT }
+private enum class Sheet { NONE, MAPS, WALKS, SETTINGS }
 
 @Composable
 fun Screen(a: MainActivity) {
@@ -81,7 +81,13 @@ fun Screen(a: MainActivity) {
 
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
                 val standing = LandMath.standing(land, fix)
-                Banner(land, standing)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Banner(land, standing, Modifier.weight(1f))
+                    Spacer(Modifier.width(6.dp))
+                    VersionChip(a)
+                    Spacer(Modifier.width(6.dp))
+                    TopKey("⚙") { sheet = if (sheet == Sheet.SETTINGS) Sheet.NONE else Sheet.SETTINGS }
+                }
                 a.tapped.value?.let { p -> ParcelCard(land, p) { a.tapped.value = null } }
                 if (a.tappedNone.value) {
                     Card { Row(verticalAlignment = Alignment.CenterVertically) {
@@ -131,9 +137,9 @@ fun Screen(a: MainActivity) {
 
             BackHandler(enabled = sheet != Sheet.NONE && !a.photoOpen.value) { sheet = Sheet.NONE }
             when (sheet) {
-                Sheet.MAPS -> SheetFrame("Maps", a, onClose = { sheet = Sheet.NONE }, onAbout = { sheet = Sheet.ABOUT }) { MapsSheet(a) }
-                Sheet.WALKS -> SheetFrame("Walks", a, onClose = { sheet = Sheet.NONE }, onAbout = { sheet = Sheet.ABOUT }) { WalksSheet(a) { sheet = Sheet.NONE } }
-                Sheet.ABOUT -> SheetFrame("About", a, onClose = { sheet = Sheet.NONE }, onAbout = {}) { AboutSheet(a) }
+                Sheet.MAPS -> SheetFrame("Maps", a, onClose = { sheet = Sheet.NONE }, onSettings = { sheet = Sheet.SETTINGS }) { MapsSheet(a) { sheet = Sheet.SETTINGS } }
+                Sheet.WALKS -> SheetFrame("Walks", a, onClose = { sheet = Sheet.NONE }, onSettings = { sheet = Sheet.SETTINGS }) { WalksSheet(a) { sheet = Sheet.NONE } }
+                Sheet.SETTINGS -> SheetFrame("Settings", a, onClose = { sheet = Sheet.NONE }, onSettings = null) { SettingsSheet(a) }
                 Sheet.NONE -> Unit
             }
             a.finishedWalk.value?.let { f -> NameWalk(a, f) }
@@ -143,7 +149,7 @@ fun Screen(a: MainActivity) {
 }
 
 @Composable
-private fun Banner(land: Land, s: Standing) {
+private fun Banner(land: Land, s: Standing, modifier: Modifier = Modifier) {
     val cls = s.parcel?.cls.orEmpty()
     val bg = when {
         s.kind == Standing.Kind.ON_PARTNER && cls == "B" -> Color(0xEE4A1670)
@@ -156,11 +162,40 @@ private fun Banner(land: Land, s: Standing) {
         else -> Line
     }
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg)
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg)
             .border(1.5.dp, edge, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Text(LandMath.sentence(land, s), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
+}
+
+@Composable
+private fun VersionChip(a: MainActivity) {
+    val now = BuildConfig.VERSION_NAME
+    val newer = AppUpdater.newer.longValue
+    val busy = AppUpdater.progress.value
+    val known = newer > (now.toLongOrNull() ?: 0L)
+    Row(
+        Modifier.height(42.dp).clip(RoundedCornerShape(12.dp)).background(Panel)
+            .border(1.dp, if (known) Amber else Line, RoundedCornerShape(12.dp))
+            .clickable { AppUpdater.checkNow(a) }.padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(busy ?: "V$now", color = if (busy != null || known) Amber else Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        if (known && busy == null) {
+            Spacer(Modifier.width(5.dp))
+            Box(Modifier.size(8.dp).clip(CircleShape).background(Amber))
+        }
+    }
+}
+
+@Composable
+private fun TopKey(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Panel).border(1.dp, Line, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Ink, fontSize = 20.sp) }
 }
 
 @Composable
@@ -199,7 +234,7 @@ private fun Attribution(a: MainActivity) {
 }
 
 @Composable
-private fun SheetFrame(title: String, a: MainActivity, onClose: () -> Unit, onAbout: () -> Unit, body: @Composable () -> Unit) {
+private fun SheetFrame(title: String, a: MainActivity, onClose: () -> Unit, onSettings: (() -> Unit)?, body: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color(0x66000000)).clickable(onClick = onClose)) {
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 620.dp)
@@ -209,8 +244,8 @@ private fun SheetFrame(title: String, a: MainActivity, onClose: () -> Unit, onAb
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("v${BuildConfig.VERSION_NAME}", color = Dim, fontSize = 13.sp, modifier = Modifier.clickable { a.openReleases() }.padding(8.dp))
-                if (title != "About") Small("About", onAbout)
+                Text("V${BuildConfig.VERSION_NAME}", color = Dim, fontSize = 13.sp, modifier = Modifier.clickable { AppUpdater.checkNow(a) }.padding(8.dp))
+                onSettings?.let { Small("Settings", it) }
                 Small("Close", onClose)
             }
             Column(Modifier.verticalScroll(rememberScrollState())) { body() }
@@ -219,7 +254,7 @@ private fun SheetFrame(title: String, a: MainActivity, onClose: () -> Unit, onAb
 }
 
 @Composable
-private fun MapsSheet(a: MainActivity) {
+private fun MapsSheet(a: MainActivity, openSettings: () -> Unit) {
     val land = a.land.value
     @Suppress("UNUSED_VARIABLE") val t = a.tick.intValue
     Head("On the map")
@@ -232,15 +267,33 @@ private fun MapsSheet(a: MainActivity) {
     Toggle("State cadastre (online)", "The state's parcel layer anywhere in Croatia", a.overlayOn("cadastre")) { a.setOverlay("cadastre", it) }
     Toggle("Sea marks (OpenSeaMap)", "Buoys, lights, harbours. Online only.", a.overlayOn("seamarks")) { a.setOverlay("seamarks", it) }
 
-    Head("Position line")
-    Toggle("Position line", "Over the keys: where you are, how high above the sea, how sure. Tap it for another way of " +
-        "writing the place, hold it to copy.", a.statusOn.value) { a.setStatusOn(it) }
-    Pick("Metres", "heights and accuracy in m", "", !a.feet.value) { a.setFeet(false) }
-    Pick("Feet", "heights and accuracy in ft", "", a.feet.value) { a.setFeet(true) }
-    Pick("Coordinates: decimal degrees", "WGS84, as GPS and Google write them", "", a.coordFormat.value == Coords.Format.DECIMAL) { a.setFormat(Coords.Format.DECIMAL) }
-    Pick("Coordinates: degrees, minutes, seconds", "WGS84", "", a.coordFormat.value == Coords.Format.DMS) { a.setFormat(Coords.Format.DMS) }
-    Pick("Coordinates: HTRS96/TM", "the Croatian grid, east and north in metres (as the cadastre)", "", a.coordFormat.value == Coords.Format.HTRS) { a.setFormat(Coords.Format.HTRS) }
+    Head("Base map")
+    val now = Sources.byId(a.baseId.value)?.name.orEmpty()
+    Action("$now · ${if (a.baseManual.value) "chosen by hand" else "Automatic"}", "Change it in Settings") { openSettings() }
 
+    Head("Offline")
+    val base = Sources.byId(a.baseId.value)
+    if (base != null && base.keep) {
+        Action("Download this area · ${base.name}", "What is on the screen, this zoom and two closer. Kept: ${mb(Tiles.keptBytes(a, base.id))}") { a.downloadArea(base) }
+    } else {
+        Text("The land and the village are packed in the app (DGU aerial, HOK, TK25, parcels, laser, plan). " +
+            "The chosen map ${base?.let { "(" + it.name + ") " } ?: ""}cannot be kept on the phone by its terms.", color = Dim, fontSize = 13.sp,
+            modifier = Modifier.padding(vertical = 6.dp))
+    }
+    Action(
+        if (MapDownload.isPresent(a)) "Offline map of Croatia: on the phone (${mb(MapDownload.sizeOnDisk(a))})" else "Download the offline map of Croatia (${OfflineMap.LABEL})",
+        "OpenStreetMap data for every road and path, no signal needed afterwards",
+    ) { if (!MapDownload.isPresent(a)) a.downloadCroatia() }
+    Action("Kept map data", "What is on the phone, and clearing it: in Settings") { openSettings() }
+
+    Head("Google Earth")
+    Action("Open in Google Earth", "The partner land, the plan, the camp and the shown walks as a KML file") { a.openInEarth() }
+    Action("Save or send the KML file", "") { a.shareKml() }
+}
+
+@Composable
+private fun SettingsSheet(a: MainActivity) {
+    @Suppress("UNUSED_VARIABLE") val t = a.tick.intValue
     Head("Base map")
     val now = Sources.byId(a.baseId.value)?.name.orEmpty()
     Pick("Automatic", "the packed aerial on the land, the state aerial online elsewhere, OpenStreetMap outside Croatia",
@@ -255,26 +308,36 @@ private fun MapsSheet(a: MainActivity) {
         Pick(s.name, s.offlineWord + extra, s.note, chosen) { a.chooseBase(s) }
     }
 
-    Head("Offline")
-    val base = Sources.byId(a.baseId.value)
-    if (base != null && base.keep) {
-        Action("Download this area · ${base.name}", "What is on the screen, this zoom and two closer. Kept: ${mb(Tiles.keptBytes(a, base.id))}") { a.downloadArea(base) }
-        Action("Forget downloaded ${base.name}", "") { Tiles.forget(a, base.id); a.tick.intValue++ }
-    } else {
-        Text("The land and the village are packed in the app (DGU aerial, HOK, TK25, parcels, laser, plan). " +
-            "The chosen map ${base?.let { "(" + it.name + ") " } ?: ""}cannot be kept on the phone by its terms.", color = Dim, fontSize = 13.sp,
-            modifier = Modifier.padding(vertical = 6.dp))
+    Head("Position line")
+    Toggle("Position line", "Over the keys: where you are, how high above the sea, how sure. Tap it for another way of " +
+        "writing the place, hold it to copy.", a.statusOn.value) { a.setStatusOn(it) }
+    Pick("Metres", "heights and accuracy in m", "", !a.feet.value) { a.setFeet(false) }
+    Pick("Feet", "heights and accuracy in ft", "", a.feet.value) { a.setFeet(true) }
+    Pick("Coordinates: decimal degrees", "WGS84, as GPS and Google write them", "", a.coordFormat.value == Coords.Format.DECIMAL) { a.setFormat(Coords.Format.DECIMAL) }
+    Pick("Coordinates: degrees, minutes, seconds", "WGS84", "", a.coordFormat.value == Coords.Format.DMS) { a.setFormat(Coords.Format.DMS) }
+    Pick("Coordinates: HTRS96/TM", "the Croatian grid, east and north in metres (as the cadastre)", "", a.coordFormat.value == Coords.Format.HTRS) { a.setFormat(Coords.Format.HTRS) }
+
+    Head("Walk recording")
+    Toggle("Follow me on the map", "The map moves with you. The same as holding the Me key.", a.follow.value) { a.follow.value = it }
+    Toggle("Follow me while recording", "During a walk the map keeps you in the middle", a.followRec.value) { a.setFollowRec(it) }
+    listOf(20.0 to "strict: fewer points under trees", 50.0 to "the usual", 100.0 to "loose: more points, more wobble").forEach { (m, w) ->
+        Pick("Leave out points worse than ${m.toInt()} m", w, "", a.maxAcc.doubleValue == m) { a.setMaxAcc(m) }
     }
-    Action(
-        if (MapDownload.isPresent(a)) "Offline map of Croatia: on the phone (${mb(MapDownload.sizeOnDisk(a))})" else "Download the offline map of Croatia (${OfflineMap.LABEL})",
-        "OpenStreetMap data for every road and path, no signal needed afterwards",
-    ) { if (!MapDownload.isPresent(a)) a.downloadCroatia() }
+
+    Head("Kept map data")
+    Text("Maps kept on this phone for no signal. The land and the village are packed in the app and stay.",
+        color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
+    val kept = Sources.ALL.filter { it.keep }.map { it to Tiles.keptBytes(a, it.id) }.filter { it.second > 0 }
+    kept.forEach { (s, b) -> Action("${s.name}: ${mb(b)}", "Tap to clear it") { Tiles.forget(a, s.id); a.tick.intValue++ } }
+    if (MapDownload.isPresent(a)) Action("Offline map of Croatia: ${mb(MapDownload.sizeOnDisk(a))}", "Tap to delete it; it can be downloaded again from Maps") { a.deleteCroatia() }
+    if (kept.isEmpty() && !MapDownload.isPresent(a)) Text("Nothing kept yet.", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
+    if (kept.size > 1) Action("Clear all kept tiles (${mb(kept.sumOf { it.second })})", "") { a.forgetAllKept() }
 
     Head("Google")
     Action(if (a.hasKey.value) "Google key: kept on this phone · pick another file" else "Google key: pick the text file with it",
         "Online only. Your own key, never in the app. Map and terrain work in the EU; satellite does not.") { a.pickKey() }
-    Action("Open in Google Earth", "The partner land, the plan, the camp and the shown walks as a KML file") { a.openInEarth() }
-    Action("Save or send the KML file", "") { a.shareKml() }
+
+    About(a)
 }
 
 private fun mb(b: Long): String = if (b < 1_000_000) "${b / 1000} kB" else "${b / 1_000_000} MB"
@@ -370,16 +433,39 @@ private fun NameWalk(a: MainActivity, f: java.io.File) {
 }
 
 @Composable
-private fun AboutSheet(a: MainActivity) {
+private fun About(a: MainActivity) {
     val land = a.land.value
+    val whatsNew = remember { runCatching { a.assets.open("whatsnew.txt").bufferedReader().readText().trim() }.getOrDefault("") }
+    Head("About")
+    Text("${BuildConfig.APP_LABEL} · V${BuildConfig.VERSION_NAME}", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 4.dp))
+    Text("Built ${BuildConfig.BUILD_DATE}", color = Dim, fontSize = 13.sp)
+    val newer = AppUpdater.newer.longValue
+    Action(
+        AppUpdater.progress.value ?: if (newer > (BuildConfig.VERSION_NAME.toLongOrNull() ?: 0L)) "Update to V$newer" else "Check for update",
+        "The same as a tap on the version at the top",
+    ) { AppUpdater.checkNow(a) }
     Text(
-        "${land.title}: where our land is, where we are and where we walk. " +
-            "Green = ${land.label("A")}, purple = ${land.label("B")}; solid = the whole parcel, dashed = a share or a family claim. " +
-            "This is a plan, nothing is built: the village plan is a vision, and the app shows our land, it does not say what is permitted on it.",
+        "${land.title}: where our land is, where we are and where we walk. Green and purple are the partner land; " +
+            "solid = the whole parcel, dashed = a share or a family claim. This is a plan, nothing is built: the village plan " +
+            "is a vision, and the app shows our land, it does not say what is permitted on it.",
         color = Ink, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp),
     )
     if (land.greenM2 > 0) Text("Inside the plan land: green ${land.greenM2} m², purple ${land.purpleM2} m² (weighted by share).", color = Dim, fontSize = 13.sp)
-    Head("Credits")
+    if (whatsNew.isNotEmpty()) {
+        Head("What is new")
+        Text(whatsNew, color = Ink, fontSize = 13.sp, modifier = Modifier.padding(vertical = 3.dp))
+    }
+    Head("Honest notes")
+    listOf(
+        "Height above the sea comes from the GPS of the phone. Its error is often 5 to 15 m, more under trees and between walls; " +
+            "the ± after the height says how sure the phone is.",
+        "\"Ground\" is the height of the land from a satellite surface model (30 m cells). A surface model includes tree tops and roofs, " +
+            "so under a wood the ground reads higher than the soil.",
+        "Walk climbs count only rises of 3 m and more, so a phone resting on a table does not climb.",
+        "The parcels are drawn from the state cadastre and can sit a few metres off on the ground; a surveyor decides a boundary, not this map.",
+    ).forEach { Text(it, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 3.dp)) }
+    Head("Map and height sources")
     (land.credits + listOf(
         "Aerial, HOK 1:5 000, TK25 1:25 000, cadastral parcels: Državna geodetska uprava (DGU), Open Licence of the Republic of Croatia; the land tiles from the DGU WMTS, reprojected for this app.",
         "OpenStreetMap: © OpenStreetMap contributors (ODbL); offline map of Croatia by mapsforge.",
@@ -388,11 +474,10 @@ private fun AboutSheet(a: MainActivity) {
         "Sentinel-2 cloudless by EOX IT Services GmbH, contains modified Copernicus Sentinel data.",
         "EMODnet Bathymetry Consortium.",
         "Google Maps, with your own key (online only).",
-        Elevation.demCredit + " Heights of the ground on the land only; a surface model, so tree tops and roofs are in it.",
+        Elevation.demCredit,
         "Height above the sea: Android's own EGM2008 geoid on Android 14 and newer; " + Elevation.geoidCredit,
         "Map engine: VTM (mapsforge), LGPL-3.0. Walk recorder from Mantra Trail and ARKOD Layer.",
     )).forEach { Text(it, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 3.dp)) }
-    Action("Check for an update", "") { AppUpdater.checkAtStart(a) }
     Text("© 2026 Mantra Productions", color = Dim, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
 }
 

@@ -32,6 +32,7 @@ jobs:
           mkdir -p android/app/src/main/assets
           cp -R data/bundle/assets/. android/app/src/main/assets/
           cp data/bundle/bundle.properties android/bundle.properties
+          if [ -f data/bundle/assets/whatsnew.txt ]; then cp data/bundle/assets/whatsnew.txt "$RUNNER_TEMP/notes.txt"; fi
           rm -rf data
           du -sh android/app/src/main/assets
 
@@ -73,7 +74,8 @@ jobs:
           if gh release view "v$N" >/dev/null 2>&1; then
             gh release upload "v$N" "app-v$N.apk" --clobber
           else
-            gh release create "v$N" "app-v$N.apk" --target "$GITHUB_SHA" --latest --title "v$N" --notes "v$N"
+            if [ -f "$RUNNER_TEMP/notes.txt" ]; then NOTES="$(cat "$RUNNER_TEMP/notes.txt")"; else NOTES="v$N"; fi
+            gh release create "v$N" "app-v$N.apk" --target "$GITHUB_SHA" --latest --title "v$N" --notes "$NOTES"
           fi
           # keep the two newest releases
           gh release list --limit 50 --json tagName --jq '.[].tagName' | tail -n +3 | while read t; do gh release delete "$t" --yes --cleanup-tag || true; done

@@ -26,6 +26,9 @@ object AppUpdater {
     private const val TAG = "AppUpdater"
     private val APP = BuildConfig.APP_LABEL   // the app's name as he sees it
     @Volatile private var busy = false
+
+    val newer = androidx.compose.runtime.mutableLongStateOf(0L)
+    val progress = androidx.compose.runtime.mutableStateOf<String?>(null)
     private var pending: File? = null   // v50: waiting for "Allow from this source"
 
     fun resume(a: Activity) {
@@ -43,6 +46,58 @@ object AppUpdater {
         thread(name = "updater") {
             try { check(a) } catch (e: Exception) { Log.w(TAG, "check failed: $e") } finally { busy = false }
         }
+    }
+
+    fun checkNow(a: Activity) {
+        if (busy) { say(a, progress.value ?: "Checking for a new version…"); return }
+        if (!online(a)) { say(a, "No internet: the check for a new version needs a connection."); return }
+        busy = true
+        progress.value = "Checking…"
+        thread(name = "updater-now") {
+            try { checkManual(a) }
+            catch (e: Exception) { Log.w(TAG, "check failed: $e"); say(a, "GitHub did not answer. Try again when the signal is better.") }
+            finally { busy = false; progress.value = null }
+        }
+    }
+
+    private fun say(a: Activity, text: String) = a.runOnUiThread { Toast.makeText(a, text, Toast.LENGTH_LONG).show() }
+
+    private fun online(c: Context): Boolean {
+        val cm = c.getSystemService(ConnectivityManager::class.java)
+        val nc = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private class Latest(val v: Long, val url: String, val size: Long, val notes: String)
+
+    private fun latest(): Latest? {
+        val c = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 8000
+        c.setRequestProperty("Accept", "application/vnd.github+json")
+        if (c.responseCode != 200) throw java.io.IOException("release info ${c.responseCode}")
+        val j = JSONObject(c.inputStream.bufferedReader().readText())
+        val v = j.optString("tag_name").filter { it.isDigit() }.toLongOrNull() ?: return null
+        val assets = j.optJSONArray("assets") ?: return null
+        var url = ""; var size = 0L
+        for (i in 0 until assets.length()) {
+            val o = assets.getJSONObject(i)
+            if (o.optString("name").endsWith(".apk")) { url = o.optString("browser_download_url"); size = o.optLong("size") }
+        }
+        return if (url.isEmpty()) null else Latest(v, url, size, j.optString("body").trim().take(300))
+    }
+
+    private fun checkManual(a: Activity) {
+        val l = latest() ?: run { say(a, "No release found on GitHub."); return }
+        val now = current(a)
+        if (l.v <= now) { newer.longValue = 0L; say(a, "You have the latest version (V$now)."); return }
+        newer.longValue = l.v
+        val apk = File(File(a.cacheDir, "update").apply { mkdirs() }, "v${l.v}.apk")
+        if (!(apk.exists() && apk.length() == l.size)) {
+            val mb = "%.0f MB".format(l.size / 1e6)
+            val ok = download(l.url, apk, l.size) { pct -> progress.value = "V${l.v} · $pct % of $mb" }
+            if (!ok) { say(a, "The download of V${l.v} stopped. Tap the version to try again."); return }
+        }
+        a.runOnUiThread { if (!a.isFinishing) install(a, apk) }
     }
 
     private fun sayIfUpdated(a: Activity) {
@@ -81,6 +136,7 @@ object AppUpdater {
         val v = tag.filter { it.isDigit() }.toLongOrNull() ?: return
         val now = current(a)
         if (v <= now) { Log.i(TAG, "v$now is the newest (Latest is $tag)"); return }
+        newer.longValue = v
         val assets = j.optJSONArray("assets") ?: return
         var url = ""; var size = 0L; var name = ""
         for (i in 0 until assets.length()) {
@@ -107,11 +163,19 @@ object AppUpdater {
         return !nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
-    private fun download(url: String, to: File, size: Long): Boolean = runCatching {
+    private fun download(url: String, to: File, size: Long, onPercent: ((Int) -> Unit)? = null): Boolean = runCatching {
         val part = File(to.path + ".part")
         (URL(url).openConnection() as HttpURLConnection).run {
             instanceFollowRedirects = true; connectTimeout = 10000; readTimeout = 30000
-            inputStream.use { i -> part.outputStream().use { o -> i.copyTo(o, 64 * 1024) } }
+            inputStream.use { i -> part.outputStream().use { o ->
+                val buf = ByteArray(64 * 1024); var got = 0L; var shown = -1
+                while (true) {
+                    val n = i.read(buf); if (n < 0) break
+                    o.write(buf, 0, n); got += n
+                    val pct = if (size > 0) (got * 100 / size).toInt() else 0
+                    if (pct != shown) { shown = pct; onPercent?.invoke(pct) }
+                }
+            } }
         }
         if (part.length() != size) { part.delete(); false } else part.renameTo(to)
     }.getOrElse { Log.w(TAG, "download failed: $it"); false }

@@ -24,6 +24,7 @@ class TrailService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        TrackRules.maxAccuracyM = Store(this).maxAccuracyM   // v10: the gate chosen in Settings
         when (intent?.action) {
             ACTION_START -> begin(intent.getStringExtra(EXTRA_NAME) ?: defaultName())
             ACTION_PAUSE -> {
