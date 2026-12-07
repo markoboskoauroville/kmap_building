@@ -83,6 +83,16 @@ object Wmts {
         return px
     }
 
+    fun keptAt(layer: String, lat: Double, lon: Double, z: Int, cacheDir: File): Boolean {
+        val mPerPx = 156543.03392 * Math.cos(Math.toRadians(lat)) / (1 shl z)
+        var level = SCALE.indices.last
+        for (l in SCALE.indices) if (res(l) <= mPerPx) { level = l; break }
+        val (e, n) = Coords.htrs(lat, lon)
+        val span = 256 * res(level)
+        val col = floor((e - E0) / span).toInt(); val row = floor((TOP_N[level] - n) / span).toInt()
+        return File(cacheDir, "$layer/$level/${col}_$row.jpg").let { it.exists() && it.length() > 0 }
+    }
+
     val gridTile: ByteArray by lazy {
         val bg = 0xFF1B1E23.toInt(); val line = 0xFF2E333B.toInt()
         val px = IntArray(256 * 256) { i -> if (i % 256 % 64 == 0 || i / 256 % 64 == 0) line else bg }

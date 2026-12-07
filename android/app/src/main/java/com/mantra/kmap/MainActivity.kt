@@ -261,7 +261,14 @@ class MainActivity : ComponentActivity() {
                     s == null -> false
                     s.kind == Source.Kind.VECTOR_FILE -> MapDownload.isPresent(this@MainActivity)
                     s.kind == Source.Kind.NONE -> true
-                    else -> withContext(Dispatchers.IO) { Tiles.get(s, z, x, y, online = false) != null }
+                    else -> withContext(Dispatchers.IO) {
+                        val zz = (canvas?.zoom() ?: z).coerceIn(s.minZoom, s.maxZoom)
+                        val xx = Geo.tileX(lon, zz); val yy = Geo.tileY(lat, zz)
+                        Tiles.isPackedAt(s, zz, xx, yy) ||
+                            java.io.File(Tiles.keptDir(this@MainActivity, s.id), "$zz/$xx/$yy").exists() ||
+                            (s.kind == Source.Kind.WMTS3765 && Wmts.keptAt(s.wmtsLayer ?: "", lat, lon, zz,
+                                java.io.File(java.io.File(filesDir, "tiles"), "wmts")))
+                    }
                 }
                 mapNote.value = if (!online && !hasHere) "No offline map here" else null
             } finally {
