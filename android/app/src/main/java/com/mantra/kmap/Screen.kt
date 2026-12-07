@@ -46,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
@@ -112,10 +114,11 @@ fun Screen(a: MainActivity) {
                 a.mapNote.value?.let { Card { Text(it, color = Amber, fontSize = 13.sp) } }
 
                 Spacer(Modifier.weight(1f))
+                if (recordingSince != null) Spacer(Modifier.height(8.dp))
 
                 Column(Modifier.onGloballyPositioned { bottomEdge = it.boundsInRoot().top }) {
                 if (recordingSince != null) {
-                    Card {
+                    Card(top = 0.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(10.dp).clip(CircleShape).background(if (paused) Amber else Rec))
                             Spacer(Modifier.width(8.dp))
@@ -134,8 +137,7 @@ fun Screen(a: MainActivity) {
                 Attribution(a)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Key("Maps", Modifier.weight(1f)) { sheet = if (sheet == Sheet.MAPS) Sheet.NONE else Sheet.MAPS }
-                    Key(if (a.locked.value) "Me 🔒" else "Me", Modifier.weight(1f), filled = a.locked.value,
-                        onLong = { a.setLocked(!a.locked.value) }) { a.centreOnMe() }
+                    MyLocation(a.onMe.value, a.locked.value, onLong = { a.setLocked(!a.locked.value) }) { a.centreOnMe() }
                     Key("Land", Modifier.weight(1f)) { a.goToLand() }
                     if (recordingSince == null) Key("● Record", Modifier.weight(1.3f), colour = Rec) { a.startRecording() }
                     Key("Walks", Modifier.weight(1f)) { sheet = if (sheet == Sheet.WALKS) Sheet.NONE else Sheet.WALKS }
@@ -338,8 +340,8 @@ private fun SettingsSheet(a: MainActivity) {
     Pick("Coordinates: HTRS96/TM", "the Croatian grid, east and north in metres (as the cadastre)", "", a.coordFormat.value == Coords.Format.HTRS) { a.setFormat(Coords.Format.HTRS) }
 
     Head("Walk recording")
-    Text("ME: a tap puts you in the middle of the map once. A long press locks the map on you: you stay in the middle and " +
-        "the map moves under you; a drag with a finger, a tap or another long press on ME releases it.",
+    Text("The location button (the crosshair beside Maps): a tap puts you in the middle of the map once. A long press locks the map on you: you stay in the middle and " +
+        "the map moves under you; a drag with a finger, a tap or another long press on the button releases it.",
         color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
     Toggle("Start locked when recording", "A walk starts with the map locked on you", a.lockOnRecord.value) { a.setLockOnRecord(it) }
     Pick("Locked map: north up", "north is always at the top", "", !a.headingUp.value) { a.setHeadingUp(false) }
@@ -643,8 +645,8 @@ private fun heights(st: TrackStats, feet: Boolean): String? {
 private fun day(ms: Long): String = DateTimeFormatter.ofPattern("d.M.yyyy HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(ms))
 
 @Composable
-private fun Card(content: @Composable () -> Unit) {
-    Box(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal = 12.dp, vertical = 8.dp)) { content() }
+private fun Card(top: androidx.compose.ui.unit.Dp = 8.dp, content: @Composable () -> Unit) {
+    Box(Modifier.padding(top = top).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal = 12.dp, vertical = 8.dp)) { content() }
 }
 
 @Composable
@@ -702,6 +704,51 @@ private fun Key(text: String, modifier: Modifier = Modifier, colour: Color = Ink
             .combinedClickable(onClick = onClick, onLongClick = onLong),
         contentAlignment = Alignment.Center,
     ) { Text(text, color = if (filled) Color.White else colour, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+}
+
+@Composable
+private fun MyLocation(onMe: Boolean, locked: Boolean, onLong: () -> Unit, onClick: () -> Unit) {
+    val blue = Color(0xFF3B82F6)
+    Box(
+        Modifier.size(52.dp).clip(CircleShape).background(if (locked) blue else Panel)
+            .border(1.dp, if (locked) Color(0xFF9CC2FF) else Line, CircleShape)
+            .semantics { contentDescription = "My location" }
+            .combinedClickable(onClick = onClick, onLongClick = onLong),
+        contentAlignment = Alignment.Center,
+    ) {
+        val ink = when { locked -> Color.White; onMe -> blue; else -> Dim }
+        androidx.compose.foundation.Canvas(Modifier.size(26.dp)) {
+            val u = size.minDimension / 24f
+            val c = center
+            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.9f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawCircle(ink, radius = 8f * u, center = c, style = stroke, alpha = if (onMe || locked) 1f else 0.6f)
+            if (onMe || locked) drawCircle(ink, radius = 4.6f * u, center = c)
+            else drawCircle(ink, radius = 4.2f * u, center = c, style = stroke)
+            for ((a, b) in listOf(
+                androidx.compose.ui.geometry.Offset(12f, 1.6f) to androidx.compose.ui.geometry.Offset(12f, 4.6f),
+                androidx.compose.ui.geometry.Offset(12f, 19.4f) to androidx.compose.ui.geometry.Offset(12f, 22.4f),
+                androidx.compose.ui.geometry.Offset(1.6f, 12f) to androidx.compose.ui.geometry.Offset(4.6f, 12f),
+                androidx.compose.ui.geometry.Offset(19.4f, 12f) to androidx.compose.ui.geometry.Offset(22.4f, 12f),
+            )) drawLine(ink, a * u, b * u, strokeWidth = 1.9f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+        if (locked) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).size(20.dp).clip(CircleShape).background(Color(0xFF0E1014))
+                    .border(1.5.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.foundation.Canvas(Modifier.size(11.dp)) {
+                    val w = size.width; val h = size.height
+                    drawRoundRect(Color.White, topLeft = androidx.compose.ui.geometry.Offset(0.08f * w, 0.45f * h),
+                        size = androidx.compose.ui.geometry.Size(0.84f * w, 0.55f * h),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(0.12f * w))
+                    drawArc(Color.White, 180f, 180f, false, topLeft = androidx.compose.ui.geometry.Offset(0.24f * w, 0.05f * h),
+                        size = androidx.compose.ui.geometry.Size(0.52f * w, 0.8f * h),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.14f * w))
+                }
+            }
+        }
+    }
 }
 
 @Composable

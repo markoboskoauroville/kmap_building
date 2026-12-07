@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     val hidden = mutableStateOf<Set<String>>(emptySet())
     val download = mutableStateOf<String?>(null)
     val locked = mutableStateOf(false)
+    val onMe = mutableStateOf(false)   // v14: the map was put on me by ME (filled icon) until moved by hand
     val lockOnRecord = mutableStateOf(true)
     val headingUp = mutableStateOf(false)
     val screenOnLocked = mutableStateOf(false)
@@ -128,13 +129,14 @@ class MainActivity : ComponentActivity() {
         val c = MapCanvas(this, store)
         canvas = c
         c.headingUp = store.headingUp
+        c.onMovedByHand = { if (onMe.value) onMe.value = false }
         c.onDragWhileLocked = {
-            locked.value = false; store.locked = false; keepScreen()
+            locked.value = false; store.locked = false; onMe.value = false; keepScreen()
             window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             say("Lock released: you moved the map")
         }
         if (store.locked) { locked.value = true; c.lock(true, null); keepScreen() }   // the lock survives a return to the app
-        lifecycleScope.launch {   // v12: the crosshair goes grey when the fix is older than 10 s
+        lifecycleScope.launch {   // v12: the dot goes grey when the fix is older than 10 s
             while (true) {
                 delay(2_000)
                 val f = Trail.fix.value
@@ -178,7 +180,7 @@ class MainActivity : ComponentActivity() {
         smooth(f)
         if (f != null) checkMap(f.lat, f.lon)
         canvas?.drawPosition(f)
-        if (f != null && centreWhenFix) { centreWhenFix = false; canvas?.centreOnce(f); say(null) }
+        if (f != null && centreWhenFix) { centreWhenFix = false; canvas?.centreOnce(f); onMe.value = true; say(null) }
     }
 
     private fun smooth(f: Fix?) {
@@ -199,6 +201,7 @@ class MainActivity : ComponentActivity() {
         if (locked.value == on) return
         locked.value = on
         store.locked = on
+        onMe.value = on
         canvas?.lock(on, Trail.fix.value)
         window.decorView.performHapticFeedback(
             if (on) android.view.HapticFeedbackConstants.LONG_PRESS else android.view.HapticFeedbackConstants.VIRTUAL_KEY)
@@ -206,7 +209,7 @@ class MainActivity : ComponentActivity() {
         when {
             why != null -> say(why)
             on && Trail.fix.value == null -> say("Locked on me · waiting for GPS")
-            on && store.lockHints < 3 -> { store.lockHints = store.lockHints + 1; say("Locked on me · long-press ME to release") }
+            on && store.lockHints < 3 -> { store.lockHints = store.lockHints + 1; say("Locked on me · long-press the location button to release") }
             !on -> say("Lock released")
         }
     }
@@ -405,10 +408,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         canvas?.centreOnce(f)
+        onMe.value = true
     }
 
     fun goToLand() {
         val l = land.value
+        onMe.value = false
         canvas?.goTo(l.home.lat, l.home.lon, l.homeZoom)
     }
 

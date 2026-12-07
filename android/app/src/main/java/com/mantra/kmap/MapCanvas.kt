@@ -50,6 +50,8 @@ class MapCanvas(private val context: Context, private val store: Store) {
     var locked = false
         private set
     var headingUp = false
+    var onMovedByHand: (() -> Unit)? = null
+
     var onDragWhileLocked: (() -> Unit)? = null
     private var downX = 0f; private var downY = 0f; private var multi = false
     private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop * 1.5f
@@ -75,7 +77,7 @@ class MapCanvas(private val context: Context, private val store: Store) {
         @Suppress("ClickableViewAccessibility")
         view.setOnTouchListener { _, event ->
             taps.onTouchEvent(event)
-            if (locked) watchWhileLocked(event)
+            if (locked) watchWhileLocked(event) else watchFree(event)
             false
         }
         view.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
@@ -283,7 +285,7 @@ class MapCanvas(private val context: Context, private val store: Store) {
         val key = "${if (heading.isNaN()) "-" else Math.round((heading + turn) / 4.0)}|$stale"
         if (positionItem != null && key == symbolKey) return
         symbolKey = key
-        val symbol = MarkerSymbol(bitmapOf(Marks.crosshair(context, heading, turn, stale)), MarkerSymbol.HotspotPlace.CENTER)
+        val symbol = MarkerSymbol(bitmapOf(Marks.position(context, heading, turn, stale)), MarkerSymbol.HotspotPlace.CENTER)
         val item = positionItem
         if (item == null) {
             val at = if (shownLat.isNaN()) lastFix?.let { GeoPoint(it.lat, it.lon) } ?: return else GeoPoint(shownLat, shownLon)
@@ -308,7 +310,7 @@ class MapCanvas(private val context: Context, private val store: Store) {
             val dLon = metres * Math.sin(angle) / (111_320.0 * Math.cos(Math.toRadians(fix.lat)).coerceAtLeast(0.01))
             points.add(GeoPoint(fix.lat + dLat, fix.lon + dLon))
         }
-        val r = accuracyRing ?: PathLayer(map, 0x553B82F6, 1.5f).also { r ->
+        val r = accuracyRing ?: PathLayer(map, 0x993B82F6.toInt(), 2f).also { r ->
             accuracyRing = r
             val i = positionLayer?.let { map.layers().indexOf(it) } ?: -1
             if (i >= 0) map.layers().add(i, r) else map.layers().add(r)
@@ -361,6 +363,15 @@ class MapCanvas(private val context: Context, private val store: Store) {
             }
             android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
                 if (multi) view.postDelayed({ if (locked && !shownLat.isNaN()) show(shownLat, shownLon) }, 120)
+        }
+    }
+
+    private fun watchFree(e: android.view.MotionEvent) {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y }
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> onMovedByHand?.invoke()
+            android.view.MotionEvent.ACTION_MOVE ->
+                if (Math.hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > slop) onMovedByHand?.invoke()
         }
     }
 
