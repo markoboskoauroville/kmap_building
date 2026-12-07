@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -710,6 +711,7 @@ private fun Key(text: String, modifier: Modifier = Modifier, colour: Color = Ink
 @Composable
 private fun MyLocation(onMe: Boolean, locked: Boolean, onLong: () -> Unit, onClick: () -> Unit) {
     val blue = Color(0xFF3B82F6)
+    Box(Modifier.size(52.dp)) {
     Box(
         Modifier.size(52.dp).clip(CircleShape).background(if (locked) blue else Panel)
             .border(1.dp, if (locked) Color(0xFF9CC2FF) else Line, CircleShape)
@@ -732,9 +734,10 @@ private fun MyLocation(onMe: Boolean, locked: Boolean, onLong: () -> Unit, onCli
                 androidx.compose.ui.geometry.Offset(19.4f, 12f) to androidx.compose.ui.geometry.Offset(22.4f, 12f),
             )) drawLine(ink, a * u, b * u, strokeWidth = 1.9f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round)
         }
+    }
         if (locked) {
             Box(
-                Modifier.align(Alignment.BottomEnd).size(20.dp).clip(CircleShape).background(Color(0xFF0E1014))
+                Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp).size(20.dp).clip(CircleShape).background(Color(0xFF0E1014))
                     .border(1.5.dp, Color.White, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
