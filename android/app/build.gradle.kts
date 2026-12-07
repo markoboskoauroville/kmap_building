@@ -1,3 +1,4 @@
+import java.io.InputStreamReader
 import java.util.Properties
 
 plugins {
@@ -10,7 +11,7 @@ val appVersion = (project.findProperty("appVersion") as String? ?: "1").trim().t
 
 val bundle = Properties().apply {
     val f = rootProject.file("bundle.properties")
-    if (f.exists()) f.inputStream().use { load(java.io.InputStreamReader(it, Charsets.UTF_8)) }
+    if (f.exists()) f.inputStream().use { load(InputStreamReader(it, Charsets.UTF_8)) }
 }
 val appLabel: String = bundle.getProperty("appName") ?: "Map"
 
