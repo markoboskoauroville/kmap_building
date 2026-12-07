@@ -51,6 +51,7 @@ object Trail {
         recording = null
         _recordingSince.value = null
         _paused.value = false
+        _line.value = emptyList()
         return points
     }
 
