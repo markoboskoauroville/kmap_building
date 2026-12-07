@@ -103,7 +103,11 @@ fun Screen(a: MainActivity) {
                     Spacer(Modifier.width(6.dp))
                     TopKey("⚙") { sheet = if (sheet == Sheet.SETTINGS) Sheet.NONE else Sheet.SETTINGS }
                 }
-                a.tapped.value?.let { p -> ParcelCard(land, p, if (a.owners.intValue > 0 && Owners.of(p.number) != null) ({ a.ownerOf.value = p.number }) else null) { a.tapped.value = null } }
+                a.tapped.value?.let { p ->
+                    val has = a.owners.intValue > 0 && Owners.of(p.number) != null
+                    ParcelCard(land, p, if (has) ({ a.ownerOf.value = p.number }) else null,
+                        if (has) ({ k: Docs.Kind -> a.docRef.value = null; a.docOpen.value = k to p.number }) else null) { a.tapped.value = null }
+                }
                 if (a.tappedNone.value) {
                     Card { Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("No parcel of the map here", color = Ink, modifier = Modifier.weight(1f))
@@ -164,6 +168,7 @@ fun Screen(a: MainActivity) {
                 BackHandler { a.ownerOf.value = null }
                 SheetFrame("Owners · $n", a, onClose = { a.ownerOf.value = null }, onSettings = null) { OwnerSheetView(s) }
             } }
+            a.docOpen.value?.let { (kind, n) -> Owners.of(n)?.let { s -> DocOverlay(a, kind, s) } }
             a.finishedWalk.value?.let { f -> NameWalk(a, f) }
             if (a.photoOpen.value) PhotoView(a)
         }
@@ -221,7 +226,7 @@ private fun TopKey(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ParcelCard(land: Land, p: Parcel, onOwners: (() -> Unit)?, onClose: () -> Unit) {
+private fun ParcelCard(land: Land, p: Parcel, onOwners: (() -> Unit)?, onDoc: ((Docs.Kind) -> Unit)?, onClose: () -> Unit) {
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -236,6 +241,12 @@ private fun ParcelCard(land: Land, p: Parcel, onOwners: (() -> Unit)?, onClose: 
             }
             onOwners?.let { Small("Owners", it) }
             Small("Close", onClose)
+        }
+        onDoc?.let { open ->
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Small("Posjedovni list") { open(Docs.Kind.PL) }
+                Small("Vlasnički list") { open(Docs.Kind.ZK) }
+            }
         }
     }
 }
@@ -366,10 +377,10 @@ private fun SettingsSheet(a: MainActivity) {
     if (a.owners.intValue > 0) {
         Text("Kept on this phone: ${a.owners.intValue} parcels, read ${Owners.read}. Tap a parcel on the map, then Owners.",
             color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
-        Action("Pick a newer owner file", "") { a.pickOwners() }
-        Action("Remove the owner sheets from this phone", "") { a.forgetOwners() }
+        Action("Pick a newer documents pack or owner file", "A new pack replaces the old one whole") { a.pickOwners() }
+        Action("Remove the owner sheets and documents from this phone", "") { a.forgetOwners() }
     } else {
-        Action("Owner sheets: pick the private owner file", "Not in the app. The file stays in the app's own storage, like the Google key.") { a.pickOwners() }
+        Action("Owner sheets: pick the private documents pack", "Not in the app. The file stays in the app's own storage, like the Google key.") { a.pickOwners() }
     }
 
     Head("Google")
@@ -500,6 +511,158 @@ private fun OwnerSheetView(s: OwnerSheet) {
     }
     Text(if (s.encumbrance > 0) "Encumbrances: ${s.encumbrance} entr${if (s.encumbrance == 1) "y" else "ies"} on the C sheet of the land register (not read in detail)."
          else "Encumbrances: none on the C sheet of the land register.", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+}
+
+@Composable
+private fun DocOverlay(a: MainActivity, kind: Docs.Kind, s: OwnerSheet) {
+    val refs = remember(s, kind) { Docs.of(s, kind) }
+    val ref = a.docRef.value ?: refs.singleOrNull()
+    val word = if (kind == Docs.Kind.PL) "Posjedovni list" else "Vlasnički list"
+    if (ref != null) { DocView(a, ref, s, onClose = { if (refs.size > 1 && a.docRef.value != null) a.docRef.value = null else a.docOpen.value = null }); return }
+    BackHandler { a.docOpen.value = null }
+    SheetFrame("$word · ${s.parcel}", a, onClose = { a.docOpen.value = null }, onSettings = null) {
+        if (refs.isEmpty()) Text("Our data has no ${word.lowercase()} for this parcel.", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
+        refs.forEach { r ->
+            val held = Docs.held(a, r, s.ko)
+            Action(r.label, if (held is Docs.Held.Original) "Official extract of ${held.date}" else "Prepared from our data") { a.docRef.value = r }
+        }
+    }
+}
+
+@Composable
+private fun DocView(a: MainActivity, r: Docs.Ref, s: OwnerSheet, onClose: () -> Unit) {
+    @Suppress("UNUSED_VARIABLE") val t = a.docsTick.intValue
+    val held = remember(r, a.docsTick.intValue) { Docs.held(a, r, s.ko) }
+    BackHandler(onBack = onClose)
+    val width = a.resources.displayMetrics.widthPixels
+    Column(Modifier.fillMaxSize().background(Color(0xFF0E1014)).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (r.kind == Docs.Kind.PL) "Posjedovni list" else "Vlasnički list", color = Ink, fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Small("Close", onClose)
+            }
+            when (held) {
+                is Docs.Held.Original -> {
+                    Text(held.title, color = Ink, fontSize = 13.sp)
+                    Text(if (held.imported) "Official extract, downloaded and imported ${held.date}, not updated since"
+                         else "Official extract of ${held.date}, not updated since", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                is Docs.Held.Prepared -> {
+                    Text("${r.label} · k.o. ${s.ko}", color = Ink, fontSize = 13.sp)
+                    Text("Prepared from our data of ${held.data?.optString("read")?.ifEmpty { null } ?: Docs.read}, NOT the official document",
+                        color = Color(0xFFFF8A65), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (held is Docs.Held.Original) Small("Share / open with") { a.sharePdf(held.file, "${r.label} ${held.date}") }
+                Small("Get the official one") { a.openPortal(r, s) }
+                Small(if (held is Docs.Held.Original && held.imported) "Import a newer PDF" else "Import PDF") { a.importPdf(r) }
+            }
+        }
+        when (held) {
+            is Docs.Held.Original -> {
+                val pages = remember(held.file.path, held.file.lastModified()) { Docs.pages(held.file, width) }
+                var scale by remember { mutableStateOf(1f) }
+                var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(0.dp)).background(Color(0xFF2A2E36))
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            scale = (scale * zoom).coerceIn(1f, 6f)
+                            offset = if (scale == 1f) androidx.compose.ui.geometry.Offset.Zero else offset + pan
+                        }
+                    }) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                        .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)) {
+                        if (pages.isEmpty()) Text("The PDF could not be shown here; use Share / open with.", color = Ink, modifier = Modifier.padding(16.dp))
+                        pages.forEach { b ->
+                            androidx.compose.foundation.Image(b.asImageBitmap(), contentDescription = r.label,
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                        }
+                    }
+                }
+            }
+            is Docs.Held.Prepared -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).background(Color(0xFFF7F5EF)).padding(14.dp)) {
+                val d = held.data
+                if (d == null) Text("Our data does not hold this document.", color = Color.Black, fontSize = 14.sp)
+                else if (r.kind == Docs.Kind.PL) PreparedPl(d, s) else PreparedZk(d, s)
+            }
+        }
+    }
+}
+
+private val Paper = Color(0xFF1B1B1B)
+
+@Composable
+private fun DocHead(text: String) = Text(text, color = Paper, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+
+@Composable
+private fun DocLine(text: String, bold: Boolean = false) = Text(text, color = Paper, fontSize = 13.sp,
+    fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.padding(vertical = 2.dp))
+
+@Composable
+private fun PreparedPl(d: org.json.JSONObject, s: OwnerSheet) {
+    Text("PRIJEPIS IZ NAŠIH PODATAKA, NIJE SLUŽBENI IZVADAK", color = Color(0xFFB3261E), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    DocHead("POSJEDOVNI LIST broj ${d.optString("number")}")
+    DocLine("Katastarska općina: ${d.optString("ko").ifEmpty { s.ko }}")
+    DocHead("Posjednici")
+    val hs = d.optJSONArray("holders")
+    for (i in 0 until (hs?.length() ?: 0)) {
+        val h = hs!!.getJSONObject(i)
+        DocLine("${i + 1}. ${h.optString("name")}", bold = true)
+        DocLine("    udio ${h.optString("share").ifEmpty { "–" }} · ${h.optString("address")}")
+    }
+    DocHead("Katastarske čestice")
+    val ps = d.optJSONArray("parcels")
+    var sum = 0
+    for (i in 0 until (ps?.length() ?: 0)) {
+        val p = ps!!.getJSONObject(i)
+        sum += p.optString("area").toIntOrNull() ?: 0
+        DocLine("k.č. ${p.optString("number")} · ${p.optString("address")} · ${p.optString("use")} · ${p.optString("area")} m²")
+    }
+    DocLine("Ukupno: $sum m² (čestice ovog lista u našim podacima)", bold = true)
+}
+
+@Composable
+private fun PreparedZk(d: org.json.JSONObject, s: OwnerSheet) {
+    Text("PRIJEPIS IZ NAŠIH PODATAKA, NIJE SLUŽBENI IZVADAK", color = Color(0xFFB3261E), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    DocHead("ZEMLJIŠNOKNJIŽNI ULOŽAK broj ${d.optString("unit")}")
+    DocLine("Katastarska općina: ${d.optString("book").ifEmpty { s.ko }}")
+    if (d.optString("court").isNotEmpty()) DocLine("Sud: ${d.optString("court")}")
+    if (d.optString("status").isNotEmpty()) DocLine("Stanje: ${d.optString("status")}")
+    DocHead("A. POSJEDOVNICA")
+    val a1 = d.optJSONArray("a1")
+    if ((a1?.length() ?: 0) == 0) DocLine("(u našim podacima bez popisa čestica)")
+    for (i in 0 until (a1?.length() ?: 0)) {
+        val p = a1!!.getJSONObject(i)
+        DocLine("k.č. ${p.optString("number")} · ${p.optString("address")} · ${p.optString("area")} m²", bold = true)
+        val parts = p.optJSONArray("parts")
+        for (k in 0 until (parts?.length() ?: 0)) parts!!.getJSONObject(k).let { DocLine("    ${it.optString("use")} ${it.optString("area")} m²") }
+    }
+    val a2 = d.optJSONArray("a2")
+    for (i in 0 until (a2?.length() ?: 0)) DocLine(a2!!.getString(i))
+    DocHead("B. VLASTOVNICA")
+    val b = d.optJSONArray("b")
+    for (i in 0 until (b?.length() ?: 0)) {
+        val sh = b!!.getJSONObject(i)
+        DocLine(sh.optString("share"), bold = true)
+        val os = sh.optJSONArray("owners")
+        for (k in 0 until (os?.length() ?: 0)) os!!.getJSONObject(k).let {
+            DocLine("    ${it.optString("name")}${it.optString("address").takeIf { x -> x.isNotEmpty() }?.let { x -> ", $x" } ?: ""}")
+            if (it.optString("entry").isNotEmpty()) DocLine("    ${it.optString("entry")}")
+        }
+    }
+    val be = d.optJSONArray("bEntries")
+    for (i in 0 until (be?.length() ?: 0)) DocLine(be!!.getString(i))
+    DocHead("C. TERETOVNICA")
+    val c = d.optJSONArray("c")
+    if ((c?.length() ?: 0) == 0) DocLine("Nema upisa.")
+    for (i in 0 until (c?.length() ?: 0)) {
+        val g = c!!.getJSONObject(i)
+        DocLine(g.optString("group"), bold = true)
+        val es = g.optJSONArray("entries")
+        for (k in 0 until (es?.length() ?: 0)) DocLine(es!!.getString(k))
+    }
 }
 
 @Composable

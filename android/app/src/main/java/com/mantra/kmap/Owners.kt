@@ -13,7 +13,8 @@ data class RegisterUnit(val unit: String, val book: String, val entries: List<Re
 
 data class OwnerSheet(val parcel: String, val ko: String, val area: String, val inPlan: String, val address: String,
                       val uses: List<Pair<String, String>>, val sheet: String, val read: String,
-                      val holders: List<Holder>, val register: List<RegisterUnit>, val encumbrance: Int)
+                      val holders: List<Holder>, val register: List<RegisterUnit>, val encumbrance: Int,
+                      val sheets: List<String> = emptyList(), val zk: List<String> = emptyList(), val koId: Int = 0)
 
 object Owners {
     private const val FILE = "owners.kmown"
@@ -63,7 +64,11 @@ object Owners {
             val us = p.optJSONArray("uses")
             val uses = (0 until (us?.length() ?: 0)).map { i -> us!!.getJSONObject(i).let { it.optString("use") to it.optString("area") } }
             m[n] = OwnerSheet(n, p.optString("ko"), p.optString("area"), p.optString("inPlan"), p.optString("address"), uses,
-                p.optString("sheet"), p.optString("read"), holders, register, p.optInt("encumbrance"))
+                p.optString("sheet"), p.optString("read"), holders, register, p.optInt("encumbrance"),
+                p.optJSONArray("sheets")?.let { a -> (0 until a.length()).map { a.getString(it) } }
+                    ?: listOf(p.optString("sheet")).filter { it.isNotEmpty() },
+                p.optJSONArray("zk")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+                p.optInt("koId", 1354))
         }
         sheets = m
         read = j.optString("read")

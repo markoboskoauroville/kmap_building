@@ -3,4 +3,5 @@
     <files-path name="tracks" path="tracks/" />
     <cache-path name="kml" path="kml/" />
     <cache-path name="update" path="update/" />
+    <cache-path name="share" path="share/" />
 </paths>

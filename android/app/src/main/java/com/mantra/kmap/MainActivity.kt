@@ -78,16 +78,49 @@ class MainActivity : ComponentActivity() {
 
     private val pickOwnersFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        val isPack = bytes != null && Docs.isZip(bytes)
+        val text = if (bytes == null) null else if (isPack) Docs.takePack(this, bytes) else String(bytes)
         val n = text?.let { Owners.take(this, it) }
-        if (n == null) say("That file holds no owner sheets") else {
+        if (n == null) say(if (isPack) "That pack could not be read" else "That file holds no owner sheets") else {
             owners.intValue = n
-            say("Owner sheets for $n parcels kept on this phone. Tap a parcel, then Owners. You can delete the picked file now.")
+            docsTick.intValue++
+            say("${if (isPack) "Documents pack" else "Owner sheets"} for $n parcels kept on this phone. Tap a parcel. You can delete the picked file now.")
         }
     }
 
     fun pickOwners() = pickOwnersFile.launch(arrayOf("*/*"))
-    fun forgetOwners() { Owners.forget(this); owners.intValue = 0; ownerOf.value = null; say("Owner sheets removed from this phone") }
+
+    val docOpen = mutableStateOf<Pair<Docs.Kind, String>?>(null)   // kind and parcel number
+    val docRef = mutableStateOf<Docs.Ref?>(null)                   // the document on screen
+    val docsTick = androidx.compose.runtime.mutableIntStateOf(0)
+    private var importFor: Docs.Ref? = null
+    private val pickPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val r = importFor ?: return@registerForActivityResult
+        if (uri == null) return@registerForActivityResult
+        val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        if (bytes != null && Docs.importPdf(this, r, bytes)) { docsTick.intValue++; say("Kept as the official ${r.label}") }
+        else say("That is not a PDF")
+    }
+    fun importPdf(r: Docs.Ref) { importFor = r; pickPdf.launch(arrayOf("application/pdf")) }
+
+    fun openPortal(r: Docs.Ref, s: OwnerSheet) {
+        val words = if (r.kind == Docs.Kind.PL) "k.o. ${s.ko}, posjedovni list ${r.key}" else "${r.label}, k.o. ${s.ko}"
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Portal", words))
+        say("Copied: $words. On the portal, download the extract (PDF), then come back and import it.")
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Docs.portalLink(r, s.koId))))
+    }
+
+    fun sharePdf(f: File, name: String) {
+        val dir = File(cacheDir, "share").apply { deleteRecursively(); mkdirs() }
+        val copy = File(dir, name.replace(Regex("[^A-Za-z0-9 ._-]"), "_") + ".pdf")
+        f.copyTo(copy, overwrite = true)
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", copy)
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf")
+            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), name))
+    }
+    fun forgetOwners() { Owners.forget(this); Docs.forget(this); owners.intValue = 0; ownerOf.value = null; docRef.value = null; docOpen.value = null; say("Owner sheets and documents removed from this phone") }
 
     private val pickKeyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -126,6 +159,7 @@ class MainActivity : ComponentActivity() {
         maxAcc.doubleValue = store.maxAccuracyM
         Elevation.init(applicationContext)
         Owners.load(applicationContext); owners.intValue = Owners.count
+        Docs.load(applicationContext)
         val c = MapCanvas(this, store)
         canvas = c
         c.headingUp = store.headingUp
