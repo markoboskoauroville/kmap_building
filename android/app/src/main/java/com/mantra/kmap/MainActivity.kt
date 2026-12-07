@@ -34,6 +34,8 @@ class MainActivity : ComponentActivity() {
     val note = mutableStateOf<String?>(null)
     val tapped = mutableStateOf<Parcel?>(null)
     val tappedNone = mutableStateOf(false)
+    val owners = androidx.compose.runtime.mutableIntStateOf(0)   // v11: parcels in the private owner file, 0 = none
+    val ownerOf = mutableStateOf<String?>(null)                  // v11: the parcel whose owner sheet is open
     val walks = mutableStateOf<List<Tracks.TrackFile>>(emptyList())
     val hidden = mutableStateOf<Set<String>>(emptySet())
     val download = mutableStateOf<String?>(null)
@@ -70,6 +72,19 @@ class MainActivity : ComponentActivity() {
         pendingRecord = false
     }
 
+    private val pickOwnersFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        val n = text?.let { Owners.take(this, it) }
+        if (n == null) say("That file holds no owner sheets") else {
+            owners.intValue = n
+            say("Owner sheets for $n parcels kept on this phone. Tap a parcel, then Owners. You can delete the picked file now.")
+        }
+    }
+
+    fun pickOwners() = pickOwnersFile.launch(arrayOf("*/*"))
+    fun forgetOwners() { Owners.forget(this); owners.intValue = 0; ownerOf.value = null; say("Owner sheets removed from this phone") }
+
     private val pickKeyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
@@ -104,6 +119,7 @@ class MainActivity : ComponentActivity() {
         TrackRules.maxAccuracyM = store.maxAccuracyM
         maxAcc.doubleValue = store.maxAccuracyM
         Elevation.init(applicationContext)
+        Owners.load(applicationContext); owners.intValue = Owners.count
         val c = MapCanvas(this, store)
         canvas = c
         c.onTap = { lat, lon ->

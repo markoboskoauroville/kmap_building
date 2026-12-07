@@ -88,7 +88,7 @@ fun Screen(a: MainActivity) {
                     Spacer(Modifier.width(6.dp))
                     TopKey("⚙") { sheet = if (sheet == Sheet.SETTINGS) Sheet.NONE else Sheet.SETTINGS }
                 }
-                a.tapped.value?.let { p -> ParcelCard(land, p) { a.tapped.value = null } }
+                a.tapped.value?.let { p -> ParcelCard(land, p, if (a.owners.intValue > 0 && Owners.of(p.number) != null) ({ a.ownerOf.value = p.number }) else null) { a.tapped.value = null } }
                 if (a.tappedNone.value) {
                     Card { Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("No parcel of the map here", color = Ink, modifier = Modifier.weight(1f))
@@ -142,6 +142,10 @@ fun Screen(a: MainActivity) {
                 Sheet.SETTINGS -> SheetFrame("Settings", a, onClose = { sheet = Sheet.NONE }, onSettings = null) { SettingsSheet(a) }
                 Sheet.NONE -> Unit
             }
+            a.ownerOf.value?.let { n -> Owners.of(n)?.let { s ->
+                BackHandler { a.ownerOf.value = null }
+                SheetFrame("Owners · $n", a, onClose = { a.ownerOf.value = null }, onSettings = null) { OwnerSheetView(s) }
+            } }
             a.finishedWalk.value?.let { f -> NameWalk(a, f) }
             if (a.photoOpen.value) PhotoView(a)
         }
@@ -199,7 +203,7 @@ private fun TopKey(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ParcelCard(land: Land, p: Parcel, onClose: () -> Unit) {
+private fun ParcelCard(land: Land, p: Parcel, onOwners: (() -> Unit)?, onClose: () -> Unit) {
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -212,6 +216,7 @@ private fun ParcelCard(land: Land, p: Parcel, onClose: () -> Unit) {
                 }
                 Text("$what · ${p.areaM2} m²" + if (land.camp?.parcel == p.number) " · camping week" else "", color = Dim, fontSize = 13.sp)
             }
+            onOwners?.let { Small("Owners", it) }
             Small("Close", onClose)
         }
     }
@@ -333,6 +338,16 @@ private fun SettingsSheet(a: MainActivity) {
     if (kept.isEmpty() && !MapDownload.isPresent(a)) Text("Nothing kept yet.", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
     if (kept.size > 1) Action("Clear all kept tiles (${mb(kept.sumOf { it.second })})", "") { a.forgetAllKept() }
 
+    Head("Owner sheets (private)")
+    if (a.owners.intValue > 0) {
+        Text("Kept on this phone: ${a.owners.intValue} parcels, read ${Owners.read}. Tap a parcel on the map, then Owners.",
+            color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
+        Action("Pick a newer owner file", "") { a.pickOwners() }
+        Action("Remove the owner sheets from this phone", "") { a.forgetOwners() }
+    } else {
+        Action("Owner sheets: pick the private owner file", "Not in the app. The file stays in the app's own storage, like the Google key.") { a.pickOwners() }
+    }
+
     Head("Google")
     Action(if (a.hasKey.value) "Google key: kept on this phone · pick another file" else "Google key: pick the text file with it",
         "Online only. Your own key, never in the app. Map and terrain work in the EU; satellite does not.") { a.pickKey() }
@@ -430,6 +445,37 @@ private fun NameWalk(a: MainActivity, f: java.io.File) {
             }) { Text(if (name.isBlank()) "Keep the name" else "Save the name") }
         },
     )
+}
+
+@Composable
+private fun OwnerSheetView(s: OwnerSheet) {
+    Text("k.o. ${s.ko} · ${s.area} m²" + (if (s.inPlan.isNotEmpty() && s.inPlan != s.area) " (${s.inPlan} m² in the plan)" else "") +
+        (if (s.address.isNotEmpty()) " · ${s.address}" else ""), color = Ink, fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp))
+    s.uses.forEach { (u, m) -> Text("Use: $u · $m m²", color = Dim, fontSize = 13.sp) }
+    Text("Data of ${s.read} · names as the register writes them: SURNAME First name, father's name; R. = born; POK. = son or daughter of the late",
+        color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+
+    Head("Cadastre: possession sheet ${s.sheet.ifEmpty { "–" }} (${s.holders.size})")
+    if (s.holders.isEmpty()) Text("No holder in the source.", color = Dim, fontSize = 13.sp)
+    s.holders.forEachIndexed { i, h ->
+        Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF171A20)).padding(10.dp)) {
+            Text("${i + 1}. ${h.name}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            if (h.surnameOnly) Text("First name not in the source", color = Amber, fontSize = 12.sp)
+            Text(listOf(h.share.ifEmpty { "share not given" } + (if (h.pct.isNotEmpty()) " (${h.pct})" else ""), h.kind)
+                .joinToString(" · "), color = Dim, fontSize = 13.sp)
+            if (h.place.isNotEmpty()) Text(h.place + if (h.abroad) " · abroad" else "", color = Dim, fontSize = 13.sp)
+        }
+    }
+    s.register.forEach { r ->
+        Head("Land register: ${r.book} ZK ${r.unit} (${r.entries.size})")
+        r.entries.forEach { e ->
+            Text((if (e.share.isNotEmpty()) "${e.share} (${e.pct}) · " else "") + e.name +
+                (if (e.entry.isNotEmpty()) " · ${e.entry}" else "") + (if (e.surnameOnly) " · first name not in the source" else ""),
+                color = Ink, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
+        }
+    }
+    Text(if (s.encumbrance > 0) "Encumbrances: ${s.encumbrance} entr${if (s.encumbrance == 1) "y" else "ies"} on the C sheet of the land register (not read in detail)."
+         else "Encumbrances: none on the C sheet of the land register.", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
 }
 
 @Composable

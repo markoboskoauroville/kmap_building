@@ -58,4 +58,20 @@ class StatusTest {
         assertEquals(Reject.ACCURACY, TrackRules.reject(null, ok))
         TrackRules.maxAccuracyM = TrackRules.MAX_ACCURACY_M
     }
+
+    @Test fun ownerFileParses() {
+        val doc = """{"kind":"kmap-owners","version":1,"read":"2026-12-07","source":"test","parcels":{"1/1":{"ko":"X 1","area":"100",
+            "inPlan":"90","address":"","uses":[{"use":"PASTURE","area":"100"}],"sheet":"7","read":"2026-12-07",
+            "holders":[{"name":"ALPHA ANNA, IVAN","share":"1/2","pct":"50 %","place":"Town","abroad":false,"kind":"possessor","surnameOnly":false},
+                       {"name":"BETA","share":"1/2","pct":"50 %","place":"","abroad":true,"kind":"possessor","surnameOnly":true}],
+            "register":[{"unit":"3","book":"B","entries":[{"name":"ALPHA ANNA","share":"1/1","pct":"100 %","entry":"entry 1","surnameOnly":false}]}],
+            "encumbrance":1}}}"""
+        assertEquals(1, Owners.parse(doc))
+        val s = Owners.of("1/1")!!
+        assertEquals("ALPHA ANNA, IVAN", s.holders[0].name)
+        assertTrue(s.holders[1].surnameOnly)
+        assertEquals(1, s.register[0].entries.size)
+        assertEquals(1, s.encumbrance)
+        assertTrue(runCatching { Owners.parse("""{"kind":"other"}""") }.isFailure)
+    }
 }
