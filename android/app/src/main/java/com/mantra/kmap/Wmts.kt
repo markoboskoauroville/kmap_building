@@ -80,6 +80,9 @@ object Wmts {
         val px = IntArray(256 * 256)
         bmp.getPixels(px, 0, 256, 0, 0, 256, 256)
         bmp.recycle()
+        var white = 0
+        for (p in px) if ((p shr 16 and 0xFF) > 245 && (p shr 8 and 0xFF) > 245 && (p and 0xFF) > 245) white++
+        if (white > px.size * 98 / 100) return null
         return px
     }
 
