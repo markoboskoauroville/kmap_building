@@ -61,8 +61,8 @@ object Docs {
     fun forget(c: Context) { packDir(c).deleteRecursively(); load(c) }
 
     fun of(s: OwnerSheet, kind: Kind): List<Ref> = when (kind) {
-        Kind.PL -> s.sheets.map { Ref(Kind.PL, it, "Posjedovni list $it") }
-        Kind.ZK -> s.zk.map { k -> Ref(Kind.ZK, k, "Zk uložak ${k.substringAfter('/')}" +
+        Kind.PL -> s.sheets.map { Ref(Kind.PL, it, "PL $it · posjedovni list") }
+        Kind.ZK -> s.zk.map { k -> Ref(Kind.ZK, k, "ZK ${k.substringAfter('/')} · zk uložak" +
             (zk.optJSONObject(k)?.optString("book")?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "")) }
     }
 

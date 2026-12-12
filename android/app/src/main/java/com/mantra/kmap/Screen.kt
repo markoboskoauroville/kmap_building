@@ -245,8 +245,8 @@ private fun ParcelCard(land: Land, p: Parcel, onOwners: (() -> Unit)?, onDoc: ((
         }
         onDoc?.let { open ->
             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Small("Posjedovni list") { open(Docs.Kind.PL) }
-                Small("Vlasnički list") { open(Docs.Kind.ZK) }
+                Small("PL · Posjedovni list") { open(Docs.Kind.PL) }
+                Small("ZK · Vlasnički list") { open(Docs.Kind.ZK) }
             }
         }
     } }
@@ -491,7 +491,7 @@ private fun OwnerSheetView(s: OwnerSheet) {
     Text("Data of ${s.read} · names as the register writes them: SURNAME First name, father's name; R. = born; POK. = son or daughter of the late",
         color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
 
-    Head("Cadastre: possession sheet ${s.sheet.ifEmpty { "–" }} (${s.holders.size})")
+    Head("PL · Cadastre, use: possession sheet ${s.sheet.ifEmpty { "–" }} (${s.holders.size})")
     if (s.holders.isEmpty()) Text("No holder in the source.", color = Dim, fontSize = 13.sp)
     s.holders.forEachIndexed { i, h ->
         Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF171A20)).padding(10.dp)) {
@@ -503,7 +503,7 @@ private fun OwnerSheetView(s: OwnerSheet) {
         }
     }
     s.register.forEach { r ->
-        Head("Land register: ${r.book} ZK ${r.unit} (${r.entries.size})")
+        Head("ZK · Land register, ownership: ${r.book} uložak ${r.unit} (${r.entries.size})")
         r.entries.forEach { e ->
             Text((if (e.share.isNotEmpty()) "${e.share} (${e.pct}) · " else "") + e.name +
                 (if (e.entry.isNotEmpty()) " · ${e.entry}" else "") + (if (e.surnameOnly) " · first name not in the source" else ""),
@@ -518,7 +518,7 @@ private fun OwnerSheetView(s: OwnerSheet) {
 private fun DocOverlay(a: MainActivity, kind: Docs.Kind, s: OwnerSheet) {
     val refs = remember(s, kind) { Docs.of(s, kind) }
     val ref = a.docRef.value ?: refs.singleOrNull()
-    val word = if (kind == Docs.Kind.PL) "Posjedovni list" else "Vlasnički list"
+    val word = if (kind == Docs.Kind.PL) "PL · Posjedovni list" else "ZK · Vlasnički list"
     if (ref != null) { DocView(a, ref, s, onClose = { if (refs.size > 1 && a.docRef.value != null) a.docRef.value = null else a.docOpen.value = null }); return }
     BackHandler { a.docOpen.value = null }
     SheetFrame("$word · ${s.parcel}", a, onClose = { a.docOpen.value = null }, onSettings = null) {
@@ -539,7 +539,7 @@ private fun DocView(a: MainActivity, r: Docs.Ref, s: OwnerSheet, onClose: () -> 
     Column(Modifier.fillMaxSize().background(Color(0xFF0E1014)).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (r.kind == Docs.Kind.PL) "Posjedovni list" else "Vlasnički list", color = Ink, fontSize = 19.sp,
+                Text(if (r.kind == Docs.Kind.PL) "PL · Posjedovni list (korištenje)" else "ZK · Vlasnički list (vlasništvo)", color = Ink, fontSize = 19.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Small("Close", onClose)
             }
@@ -604,7 +604,7 @@ private fun DocLine(text: String, bold: Boolean = false) = Text(text, color = Pa
 @Composable
 private fun PreparedPl(d: org.json.JSONObject, s: OwnerSheet) {
     Text("PRIJEPIS IZ NAŠIH PODATAKA, NIJE SLUŽBENI IZVADAK", color = Color(0xFFB3261E), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-    DocHead("POSJEDOVNI LIST broj ${d.optString("number")}")
+    DocHead("PL · POSJEDOVNI LIST broj ${d.optString("number")}")
     DocLine("Katastarska općina: ${d.optString("ko").ifEmpty { s.ko }}")
     DocHead("Posjednici")
     val hs = d.optJSONArray("holders")
@@ -627,7 +627,7 @@ private fun PreparedPl(d: org.json.JSONObject, s: OwnerSheet) {
 @Composable
 private fun PreparedZk(d: org.json.JSONObject, s: OwnerSheet) {
     Text("PRIJEPIS IZ NAŠIH PODATAKA, NIJE SLUŽBENI IZVADAK", color = Color(0xFFB3261E), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-    DocHead("ZEMLJIŠNOKNJIŽNI ULOŽAK broj ${d.optString("unit")}")
+    DocHead("ZK · ZEMLJIŠNOKNJIŽNI ULOŽAK broj ${d.optString("unit")}")
     DocLine("Katastarska općina: ${d.optString("book").ifEmpty { s.ko }}")
     if (d.optString("court").isNotEmpty()) DocLine("Sud: ${d.optString("court")}")
     if (d.optString("status").isNotEmpty()) DocLine("Stanje: ${d.optString("status")}")
